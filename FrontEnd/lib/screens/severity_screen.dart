@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../utils/theme.dart';
 import '../models/emergency_case.dart';
+import '../models/injury_classification.dart';
 import '../models/responder.dart';
 import '../services/api_service.dart';
 import '../widgets/severity_card.dart';
@@ -15,7 +16,8 @@ import '../widgets/loading_indicator.dart';
 /// manual "next" tap with nothing real happening in between.
 class SeverityScreen extends StatefulWidget {
   final EmergencyCase emergencyCase;
-  const SeverityScreen({super.key, required this.emergencyCase});
+  final InjuryClassification? injuryClassification;
+  const SeverityScreen({super.key, required this.emergencyCase, this.injuryClassification});
 
   @override
   State<SeverityScreen> createState() => _SeverityScreenState();
@@ -53,6 +55,7 @@ class _SeverityScreenState extends State<SeverityScreen> {
   @override
   Widget build(BuildContext context) {
     final c = widget.emergencyCase;
+    final injury = widget.injuryClassification;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Emergency Status'),
@@ -68,27 +71,58 @@ class _SeverityScreenState extends State<SeverityScreen> {
               severity: c.severity,
               confidence: c.severityConfidence,
               classifierNote: c.classifierNote,
+              injuryClassification: injury,
             ),
-            const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Case Details',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 10),
-                    _detailRow('Case ID', c.caseId),
-                    _detailRow('Emergency Type', c.emergencyType),
-                    _detailRow('Symptoms',
-                        c.symptoms.isEmpty ? '— not provided —' : c.symptoms),
-                    _detailRow('Location',
-                        '${c.latitude.toStringAsFixed(5)}, ${c.longitude.toStringAsFixed(5)}'),
-                  ],
+            const SizedBox(height: 24),
+            if (injury != null) ...[
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Injury Classification',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          const Icon(Icons.psychology_alt_outlined, size: 20, color: AppColors.navy),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Injury: ${injury.injuryType}',
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Confidence: ${(injury.confidence * 100).toStringAsFixed(1)}%',
+                        style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        children: injury.allProbabilities.entries.map((entry) =>
+                          Chip(
+                            label: Text(entry.key),
+                            backgroundColor: AppColors.navy.withOpacity(0.1),
+                          ),
+                        ).toList(growable: false),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
+            ] else ...[
+              const SizedBox(height: 8),
+              Text(
+                'No injury photo classified yet. Tap "Injury Photo" on the emergency screen to classify.',
+                style: TextStyle(color: AppColors.textMuted, fontSize: 12,
+                    fontStyle: FontStyle.italic),
+              ),
+            ],
             const SizedBox(height: 20),
             const Text('Responder Dispatch',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),

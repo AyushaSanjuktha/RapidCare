@@ -5,6 +5,7 @@ import '../utils/constants.dart';
 import '../services/api_service.dart';
 import '../services/location_service.dart';
 import '../models/injury_classification.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'severity_screen.dart';
 
 class EmergencyDetailsScreen extends StatefulWidget {
@@ -21,6 +22,79 @@ class _EmergencyDetailsScreenState extends State<EmergencyDetailsScreen> {
   InjuryClassification? _injuryClassification;
   bool _classifying = false;
   bool _submitting = false;
+  bool _speechSupported = false;
+  stt.SpeechToText _speechToText = stt.SpeechToText();
+  String _lastSpeechResult = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _initSpeech();
+  }
+
+  Future<void> _initSpeech() async {
+    bool available = await _speechToText.initialize();
+    if (!mounted) return;
+    setState(() => _speechSupported = available);
+  }
+
+  /// Start listening for speech input
+  Future<void> _startListening() async {
+    bool notListening = !_speechToText.isListening;
+    setState(() {});
+    await _speechToText.listen(
+      onResult: _onSpeechResult,
+      localeId: _getLocaleId(),
+    );
+  }
+
+  /// Stop listening for speech input
+  Future<void> _stopListening() async {
+    await _speechToText.stop();
+    setState(() {});
+  }
+
+  /// Handle speech recognition results
+  void _onSpeechResult(stt.SpeechRecognitionResult result) {
+    setState(() {
+      _lastSpeechResult = result.recognizedWords;
+      _symptomsController.text = _lastSpeechResult;
+    });
+    _stopListening();
+  }
+
+  /// Get locale ID based on selected language
+  String _getLocaleId() {
+    // Map language selection to locale IDs for speech-to-text
+    switch (_selectedLanguage) {
+      case 'Telugu':
+        return 'te-IN';
+      case 'Hindi':
+        return 'hi-IN';
+      default:
+        return 'en-US';
+    }
+  }
+
+  // TODO (user auth — not yet available): replace with the real logged-in
+  // user's id once an auth/profile flow exists. Using a fixed test UUID
+  // (matching the row seeded in schema_fresh_setup.sql) so the demo works
+  // today without inventing an auth system that doesn't exist.
+  static const String _demoUserId = "de8d56bd-ac94-44ef-84c6-8eee356bddaa";
+
+  // Available languages for multilingual symptom input
+  static const List<String> _availableLanguages = [
+    'English',
+    'Telugu',
+    'Hindi',
+  ];
+
+  String _selectedLanguage = 'English';
+
+  /// Select a different language for symptom input
+  void _selectLanguage(String language) {
+    setState(() => _selectedLanguage = language);
+  }
 
   Future<void> _pickPhoto() async {
     final picked = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 70);
@@ -48,12 +122,6 @@ class _EmergencyDetailsScreenState extends State<EmergencyDetailsScreen> {
       if (mounted) setState(() => _classifying = false);
     }
   }
-
-  // TODO (user auth — not yet available): replace with the real logged-in
-  // user's id once an auth/profile flow exists. Using a fixed test UUID
-  // (matching the row seeded in schema_fresh_setup.sql) so the demo works
-  // today without inventing an auth system that doesn't exist.
-  static const String _demoUserId = "de8d56bd-ac94-44ef-84c6-8eee356bddaa";
 
   Future<void> _sendSOS() async {
     // Confirm before sending, per the brief — a real SOS shouldn't fire on a stray tap.
@@ -122,11 +190,22 @@ class _EmergencyDetailsScreenState extends State<EmergencyDetailsScreen> {
             const SizedBox(height: 20),
             const Text('Symptoms (optional but helps prioritize)', style: TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
+            // Language selection row
+            Row(
+              children: [_buildLanguageChip('English'), const SizedBox(width: 8), _buildLanguageChip('Telugu'), const SizedBox(width: 8), _buildLanguageChip('Hindi')],
+            ),
+            const SizedBox(height: 8),
             TextField(
               controller: _symptomsController,
               maxLines: 3,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 hintText: 'e.g. severe chest pain and difficulty breathing',
+                suffixIcon: _speechSupported
+                    ? InkWell(
+                        onTap: _startListening,
+                        child: const Icon(Icons.mic_none, color: AppColors.navy),
+                      )
+                    : null,
               ),
             ),
             const SizedBox(height: 20),
@@ -156,10 +235,6 @@ class _EmergencyDetailsScreenState extends State<EmergencyDetailsScreen> {
                             ],
                           )
                         : _injuryClassification == null
-                            // Classification failed (network error, bad photo,
-                            // …). Never use _injuryClassification! here: doing
-                            // so crashed the whole screen with "Unexpected null
-                            // value." as soon as a classification failed.
                             ? Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -172,9 +247,8 @@ class _EmergencyDetailsScreenState extends State<EmergencyDetailsScreen> {
                                           'Could not classify this photo',
                                           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                                         ),
+                                      ],
                                       ),
-                                    ],
-                                  ),
                                   const SizedBox(height: 4),
                                   Text(
                                     'Check the backend is running, then try again.',
@@ -263,6 +337,16 @@ class _EmergencyDetailsScreenState extends State<EmergencyDetailsScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildLanguageChip(String label) {
+    final isSelected = _selectedLanguage == label;
+    return ChoiceChip(
+      label: Text(label, style: TextStyle(color: isSelected ? Colors.white : AppColors.textMuted)),
+      selected: isSelected,
+      selectedColor: AppColors.navy,
+      onSelected: (_) => _selectLanguage(label),
     );
   }
 }

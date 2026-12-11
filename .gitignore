@@ -60,3 +60,11 @@ desktop.ini
 # =========================
 
 *.log
+
+# =========================
+# Environment files containing secrets
+# =========================
+
+env
+env.*
+!.env.example

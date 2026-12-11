@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../models/injury_classification.dart';
 import '../utils/theme.dart';
 
 /// Shows the AI severity result. Per the brief, this must NEVER read as a
@@ -7,12 +8,14 @@ class SeverityCard extends StatelessWidget {
   final String severity;
   final double confidence;
   final String? classifierNote;
+  final InjuryClassification? injuryClassification;
 
   const SeverityCard({
     super.key,
     required this.severity,
     required this.confidence,
     this.classifierNote,
+    this.injuryClassification,
   });
 
   @override
@@ -64,6 +67,27 @@ class SeverityCard extends StatelessWidget {
                     Text(
                       '${(confidence * 100).toStringAsFixed(0)}% model confidence',
                       style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+                    ),
+                  ],
+                  if (injuryClassification != null) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        const Icon(Icons.psychology_alt_outlined,
+                            size: 16, color: AppColors.navy),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            'Injury: ${injuryClassification!.injuryType}',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${(injuryClassification!.confidence * 100).toStringAsFixed(1)}%',
+                          style: TextStyle(color: AppColors.textMuted, fontSize: 11),
+                        ),
+                      ],
                     ),
                   ],
                 ],

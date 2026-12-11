@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_test/flutter_test';
 
 import 'package:rapidcare_app/utils/theme.dart';
 import 'package:rapidcare_app/widgets/severity_card.dart';
@@ -10,13 +10,13 @@ void main() {
 
   group('SeverityCard', () {
     testWidgets('hides the confidence line when confidence is 0 '
-        '(old backend default — must not show "0% model confidence")',
-        (tester) async {
-      await tester.pumpWidget(
+      '(old backend default — must not show "0% model confidence")',
+      (tester) async {
+        await tester.pumpWidget(
           wrap(const SeverityCard(severity: 'High', confidence: 0.0)));
-      expect(find.text('HIGH'), findsOneWidget);
-      expect(find.textContaining('% model confidence'), findsNothing);
-    });
+        expect(find.text('HIGH'), findsOneWidget);
+        expect(find.textContaining('% model confidence'), findsNothing);
+      });
 
     testWidgets('shows the real model confidence when provided',
         (tester) async {
@@ -31,6 +31,37 @@ void main() {
           wrap(const SeverityCard(severity: 'Unclassified', confidence: 0.0)));
       expect(find.text('UNCLASSIFIED'), findsOneWidget);
       expect(find.textContaining('% model confidence'), findsNothing);
+    });
+
+    group('injury classification display', () {
+      testWidgets('displays injury type when provided',
+          (tester) async {
+        await tester.pumpWidget(
+            wrap(const SeverityCard(
+              severity: 'Medium',
+              confidence: 0.75,
+              injuryClassification: InjuryClassification(
+                injuryType: 'Laceration',
+                confidence: 0.75,
+                allProbabilities: {'Laceration': 0.75, 'Abrasion': 0.25},
+              ),
+            )),
+          );
+        expect(find.text('Laceration'), findsOneWidget);
+        expect(find.text('75.0%'), findsOneWidget);
+      });
+
+      testWidgets('shows no injury text when injuryClassification is null',
+          (tester) async {
+        await tester.pumpWidget(
+            wrap(const SeverityCard(
+              severity: 'Medium',
+              confidence: 0.75,
+              injuryClassification: null,
+            )),
+          );
+        expect(find.text('Injury:'), findsNothing);
+      });
     });
   });
 
@@ -53,3 +84,4 @@ void main() {
     });
   });
 }
+
