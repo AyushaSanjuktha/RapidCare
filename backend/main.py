@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -109,11 +109,13 @@ def create_sos(request: SOSRequest):
 
     # Predict severity from symptoms
     severity = None
+    severity_confidence = None
 
     if request.symptoms:
         prediction = predict_severity(request.symptoms)
 
         severity_class = prediction["severity_class"]
+        severity_confidence = prediction["confidence"]
 
         severity_mapping = {
             1: "High",
@@ -148,6 +150,10 @@ def create_sos(request: SOSRequest):
     return {
         "message": "SOS created successfully",
         "severity": severity,
+        # The triage model's confidence — the UI shows this on the severity
+        # card. Previously dropped here, which made the frontend display a
+        # misleading "0% model confidence" for every real classification.
+        "severity_confidence": severity_confidence,
         "case": response.data
     }
 @app.post("/dispatch/{case_id}")
@@ -495,6 +501,21 @@ def find_nearest_hospital(case_id: str):
         "hospital_id": selected_hospital["id"]
     }).eq("id", case_id).execute()
 
+    # 6. Broadcast hospital assignment via WebSocket for real-time dashboard
+    try:
+        await manager.broadcast({
+            "type": "hospital_assigned",
+            "case_id": case_id,
+            "hospital_id": selected_hospital["id"],
+            "hospital_name": selected_hospital.get("name"),
+            "hospital_latitude": selected_hospital.get("latitude"),
+            "hospital_longitude": selected_hospital.get("longitude"),
+            "distance_km": distance,
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        })
+    except Exception:
+        pass  # WebSocket not configured yet
+
     return {
         "message": "Nearest hospital selected successfully",
         "case_id": case_id,
@@ -606,6 +627,19 @@ def test_database():
         "message": "Supabase connection successful",
         "users": response.data
     }
+
+@app.websocket("/ws/hospital/{case_id}")
+async def hospital_websocket(websocket: WebSocket, case_id: str):
+    await manager.connect(websocket)
+    try:
+        while True:
+            # Keep connection alive, wait for client messages or just maintain
+            data = await websocket.receive_json()
+            # Could handle specific client requests here
+    except Exception:
+        manager.disconnect(websocket)
+
+
 @app.get("/route-test")
 def route_test():
     api_key = os.getenv("OPENROUTESERVICE_API_KEY")
@@ -833,6 +867,28 @@ def emergency_fallback(case_id: str):
         "emergency_contacts": responders
     }
 
+
+
+
+# WebSocket management for real-time hospital/dashboard tracking
+class manager:
+    def __init__(self):
+        self.active_connections: list = []
+
+    async def connect(self, websocket):
+        self.active_connections.append(websocket)
+
+    disconnect(self, websocket):
+        self.active_connections.remove(websocket)
+
+    async def broadcast(self, message: dict):
+        for connection in self.active_connections:
+            try:
+                await connection.send_json(message)
+            except Exception:
+                pass
+
+_manager = manager()
 
 def _is_image(image_bytes: bytes) -> bool:
     """True if the bytes actually decode as an image Pillow understands."""
