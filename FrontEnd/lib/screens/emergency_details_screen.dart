@@ -6,6 +6,7 @@ import '../services/api_service.dart';
 import '../services/location_service.dart';
 import '../models/injury_classification.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:speech_to_text/speech_recognition_result.dart' as stt_result;
 import 'severity_screen.dart';
 
 class EmergencyDetailsScreen extends StatefulWidget {
@@ -23,7 +24,7 @@ class _EmergencyDetailsScreenState extends State<EmergencyDetailsScreen> {
   bool _classifying = false;
   bool _submitting = false;
   bool _speechSupported = false;
-  stt.SpeechToText _speechToText = stt.SpeechToText();
+  final stt.SpeechToText _speechToText = stt.SpeechToText();
   String _lastSpeechResult = '';
 
   @override
@@ -40,7 +41,6 @@ class _EmergencyDetailsScreenState extends State<EmergencyDetailsScreen> {
 
   /// Start listening for speech input
   Future<void> _startListening() async {
-    bool notListening = !_speechToText.isListening;
     setState(() {});
     await _speechToText.listen(
       onResult: _onSpeechResult,
@@ -55,7 +55,7 @@ class _EmergencyDetailsScreenState extends State<EmergencyDetailsScreen> {
   }
 
   /// Handle speech recognition results
-  void _onSpeechResult(stt.SpeechRecognitionResult result) {
+  void _onSpeechResult(stt_result.SpeechRecognitionResult result) {
     setState(() {
       _lastSpeechResult = result.recognizedWords;
       _symptomsController.text = _lastSpeechResult;
@@ -81,13 +81,6 @@ class _EmergencyDetailsScreenState extends State<EmergencyDetailsScreen> {
   // (matching the row seeded in schema_fresh_setup.sql) so the demo works
   // today without inventing an auth system that doesn't exist.
   static const String _demoUserId = "de8d56bd-ac94-44ef-84c6-8eee356bddaa";
-
-  // Available languages for multilingual symptom input
-  static const List<String> _availableLanguages = [
-    'English',
-    'Telugu',
-    'Hindi',
-  ];
 
   String _selectedLanguage = 'English';
 
@@ -157,7 +150,12 @@ class _EmergencyDetailsScreenState extends State<EmergencyDetailsScreen> {
       if (!mounted) return;
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (_) => SeverityScreen(emergencyCase: emergencyCase)),
+        MaterialPageRoute(
+          builder: (_) => SeverityScreen(
+            emergencyCase: emergencyCase,
+            injuryClassification: _injuryClassification,
+          ),
+        ),
       );
     } catch (e) {
       if (!mounted) return;
@@ -247,6 +245,7 @@ class _EmergencyDetailsScreenState extends State<EmergencyDetailsScreen> {
                                           'Could not classify this photo',
                                           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                                         ),
+                                      ),
                                       ],
                                       ),
                                   const SizedBox(height: 4),

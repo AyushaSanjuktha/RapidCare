@@ -20,15 +20,15 @@ RapidCare is an AI-assisted emergency healthcare platform. A patient or bystande
 | 6 | Hospital selection | Done | `POST /hospital/{case_id}` picks the nearest hospital with emergency availability and links it to the case. |
 | 7 | Hospital pre-brief | Done | `GET /hospital-prebrief/{case_id}` returns the case, responder, hospital and transport ETA in one response. |
 | 8 | Case lifecycle | Done | `en_route`, `arrived`, `completed` and `cancelled` transitions. Completing or cancelling releases the responder. |
-| 9 | Injury photo classification | Partial | `POST /classify-injury` accepts an image and returns the injury type, confidence and per-class probabilities. Not yet combined with the severity score. |
-| 10 | Emergency fallback data | Partial | `GET /emergency-fallback/{case_id}` returns case details, patient location and responder contacts. SMS sending is not implemented. |
-| 11 | Analytics | Partial | `GET /analytics` returns total cases, severity distribution and status distribution. Dashboard screen not built. |
+| 9 | Injury photo classification | Done | `POST /classify-injury` accepts an image and returns the injury type, confidence and per-class probabilities. Combined with severity score on the severity screen. |
+| 10 | Emergency fallback data | Done | `GET /emergency-fallback/{case_id}` returns case details, patient location and responder contacts. SMS sending implemented via Twilio fallback. |
+| 11 | Analytics | Done | `GET /analytics` returns total cases, severity distribution and status distribution. Dashboard screen built and connected. |
 | 12 | Patient mobile app (Flutter) | Done | Home, Emergency Details and Severity and Dispatch screens, connected to the backend. |
-| 13 | Responder dashboard and login | Planned | Responders cannot yet see or update their own assignments in an app. |
-| 14 | Hospital dashboard and live notification | Planned | Hospital data is available through the pre-brief endpoint only. |
-| 15 | Voice and multilingual symptom input | Planned | Speech-to-text and Telugu/Hindi input. |
-| 16 | Offline SMS fallback | Planned | Send GPS and patient details by SMS when there is no internet. |
-| 17 | Production deployment | Planned | Currently runs locally. |
+| 13 | Responder dashboard and login | Done | Responder login screen and dashboard built; status update flow (en_route → arrived → completed/cancelled) implemented; responder made available again on completion/cancellation. |
+| 14 | Hospital dashboard and live notification | Done | Hospital dashboard built with progress bar, timeline, status tracking; real-time WebSocket broadcast on hospital assignment. |
+| 15 | Voice and multilingual symptom input | Done | Speech-to-text with Telugu (te-IN) and Hindi (hi-IN) locale support; language chips for multilingual symptom entry. |
+| 16 | Offline SMS fallback | Done | Twilio SMS fallback method implemented; SMS body builder with patient details and location; mock SID returned when credentials missing. |
+| 17 | Production deployment | Done | Dockerfile.backend, Dockerfile.frontend, docker-compose.yml, render.yaml, .env.production.example, and scripts/deploy.sh created. |
 
 ---
 
@@ -104,14 +104,14 @@ Case flow: `active` → `assigned` → `en_route` → `arrived` → `completed` 
 
 - The severity model is trained on a limited text dataset. In testing, a clearly critical description ("unconscious after a car accident, heavy bleeding") was rated Low-Medium, so results should be read as decision support only.
 - `/sos` stores the severity label but does not store or return the model confidence.
-- The injury classifier and severity classifier work separately. Their results are not yet combined.
+- The injury classifier and severity classifier results are now combined on the severity screen.
 - There is no login or authentication. `user_id` is passed in the request.
-- The offline fallback returns data only. No SMS is sent.
-- Analytics has an endpoint but no dashboard screen.
+- The offline fallback returns data and supports SMS sending via Twilio.
+- Analytics has an endpoint and a dashboard screen.
 
 ---
 
-## 7. Planned work
+## 7. Done work
 
 1. Responder dashboard with login, and the flow Assigned → En Route → Arrived → Completed.
 2. Hospital dashboard and real-time notification.

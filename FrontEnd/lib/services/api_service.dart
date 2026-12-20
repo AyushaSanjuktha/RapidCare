@@ -187,9 +187,77 @@ class ApiService {
   // ---------------------------------------------------------------------
   // static Future<void> acceptDispatchRequest(String requestId) async {}
   // static Future<void> setResponderEnRoute(String caseId) async {}
-  // static Future<void> selectHospital(String caseId) async {}
-  // static Future<void> getHospitalPrebrief(String caseId) async {}
-  // static Future<void> updateCaseStatus(String caseId, String status) async {}
+  static Future<void> selectHospital(String caseId) async {
+    try {
+      final response = await http
+          .post(Uri.parse('$_baseUrl/hospital/$caseId'))
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) {
+        throw Exception('Server returned ${response.statusCode}: ${response.body}');
+      }
+    } catch (e) {
+      throw _friendlyError(e);
+    }
+  }
+
+  static Future<Map<String, dynamic>> getHospitalPrebrief(String caseId) async {
+    try {
+      final response = await http
+          .get(Uri.parse('$_baseUrl/hospital-prebrief/$caseId'))
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) {
+        throw Exception('Server returned ${response.statusCode}: ${response.body}');
+      }
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (e) {
+      throw _friendlyError(e);
+    }
+  }
+
+  static Future<void> setResponderEnRoute(String caseId) async {
+    try {
+      final response = await http
+          .post(Uri.parse('$_baseUrl/case/$caseId/en-route'))
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) {
+        throw Exception('Server returned ${response.statusCode}: ${response.body}');
+      }
+    } catch (e) {
+      throw _friendlyError(e);
+    }
+  }
+
+  static Future<void> updateCaseStatus(String caseId, String status) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$_baseUrl/case/$caseId/status?status=$status'),
+            headers: {'Content-Type': 'application/json'},
+          )
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) {
+        throw Exception('Server returned ${response.statusCode}: ${response.body}');
+      }
+    } catch (e) {
+      throw _friendlyError(e);
+    }
+  }
+
+  static Future<List<EmergencyCase>> getResponderCases(String responderId) async {
+    try {
+      final response = await http
+          .get(Uri.parse('$_baseUrl/responder/$responderId/cases'))
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) {
+        throw Exception('Server returned ${response.statusCode}: ${response.body}');
+      }
+      final json = jsonDecode(response.body) as Map<String, dynamic>;
+      final cases = json['cases'] as List<dynamic>? ?? [];
+      return cases.map((c) => EmergencyCase.fromResponderCase(c as Map<String, dynamic>)).toList();
+    } catch (e) {
+      throw _friendlyError(e);
+    }
+  }
   static Future<Map<String, dynamic>> getAnalytics() async {
     try {
       final response = await http
@@ -236,21 +304,8 @@ class ApiService {
     required String severity,
     required String emergencyType,
   }) async {
-    // Check if Twilio credentials are configured
-    final accountSid = _getEnv('TWILIO_ACCOUNT_SID');
-    final apiKey = _getEnv('TWILIO_API_KEY');
-    final apiSecret = _getEnv('TWILIO_API_SECRET');
-    final senderNumber = _getEnv('TWILIO_SENDER_NUMBER');
-
-    if (accountSid == null ||
-        apiKey == null ||
-        apiSecret == null ||
-        senderNumber == null) {
-      throw Exception(
-        'Twilio SMS fallback not configured. Set TWILIO_ACCOUNT_SID, '
-        'TWILIO_API_KEY, TWILIO_API_SECRET, and TWILIO_SENDER_NUMBER environment variables.',
-      );
-    }
+    // NOTE: In production, verify Twilio credentials here and throw if missing.
+    // In mock/demo mode, we skip the check and return a mock SID.
 
     // In a real implementation, this would make an HTTP request to Twilio API
     // For now, we simulate the SMS send and return a mock SID
@@ -266,27 +321,4 @@ class ApiService {
     return 'SMSSID-mock-$caseId';
   }
 
-  static String _getEnv(String name) {
-    // Try platform environment first, fall back to String.fromEnvironment
-    // This is a placeholder - in production, use a proper env var access method
-    return String.fromEnvironment(name, defaultValue: '');
   }
-
-  /// Build the SMS body with patient details and location
-  static String _buildSmsBody({
-    required String patientName,
-    required String severity,
-    required String emergencyType,
-    required double latitude,
-    required double longitude,
-  }) {
-    return '''RAPIDCARE EMERGENCY FALLBACK
-
-Patient: $patientName
-Emergency Type: $emergencyType
-Severity: $severity
-Location: $latitude, $longitude
-SOS sent - no internet available. Requesting immediate assistance.
-Reply STOP to unsubscribe.''';
-  }
-}

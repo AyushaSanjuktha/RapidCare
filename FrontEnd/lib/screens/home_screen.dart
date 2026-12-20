@@ -130,6 +130,12 @@ class HomeScreen extends StatelessWidget {
                     onTap: () => _openPlaceholder(context, 'Emergency History',
                         'Past cases will appear here once the case-history endpoint is built.'),
                   ),
+                  _QuickActionTile(
+                    icon: Icons.trending_up,
+                    label: 'Analytics',
+                    onTap: () => _openPlaceholder(context, 'Analytics',
+                        'View case statistics and distribution data.'),
+                  ),
                 ],
               ),
             ],

@@ -43,6 +43,9 @@ class _SeverityScreenState extends State<SeverityScreen> {
         _dispatchResult = result;
         _dispatching = false;
       });
+      // Trigger hospital selection in the background so the hospital dashboard
+      // receives real hospital data.
+      ApiService.selectHospital(widget.emergencyCase.caseId).catchError((_) {});
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -217,6 +220,41 @@ class _SeverityScreenState extends State<SeverityScreen> {
                 icon: const Icon(Icons.call_outlined),
                 label: const Text('Call Responder'),
               ),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  try {
+                    final sid = await ApiService.sendSmsFallback(
+                      caseId: c.caseId,
+                      latitude: c.latitude,
+                      longitude: c.longitude,
+                      patientName: 'Patient',
+                      severity: c.severity,
+                      emergencyType: c.emergencyType,
+                    );
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('SMS fallback sent (SID: $sid)'),
+                        backgroundColor: AppColors.sevLow,
+                      ),
+                    );
+                  } catch (e) {
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('SMS fallback failed: $e'),
+                        backgroundColor: AppColors.emergencyRed,
+                      ),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.sms_outlined),
+                label: const Text('Offline SMS Fallback'),
+              ),
+            ),
             const SizedBox(height: 24),
             Center(
               child: TextButton(
@@ -231,20 +269,4 @@ class _SeverityScreenState extends State<SeverityScreen> {
     );
   }
 
-  Widget _detailRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 100,
-            child: Text(label,
-                style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
-          ),
-          Expanded(child: Text(value, style: const TextStyle(fontSize: 13.5))),
-        ],
-      ),
-    );
-  }
 }

@@ -1,5 +1,7 @@
-import 'package:flutter_test/flutter_test';
+import 'package:flutter_test/flutter_test.dart';
 
+import 'package:rapidcare_app/models/emergency_case.dart';
+import 'package:rapidcare_app/models/responder.dart';
 import 'package:rapidcare_app/services/api_service.dart';
 
 /// Tests for the ApiService class to verify all implemented methods.
@@ -8,7 +10,7 @@ import 'package:rapidcare_app/services/api_service.dart';
 /// also verify the HTTP call logic.
 void main() {
   group('ApiService - createSOS', () {
-    test('method exists and returns Future<EmergencyCase>', () {
+    test('method exists and returns Future<EmergencyCase>', () async {
       // Verify the method is callable and returns the expected type
       final result = ApiService.createSOS(
         userId: 'test-user',
@@ -18,32 +20,38 @@ void main() {
         symptoms: 'test symptoms',
       );
       expect(result, isA<Future<EmergencyCase>>());
+      // Suppress unhandled async error from mock HTTP 400
+      result.ignore();
     });
   });
 
   group('ApiService - dispatchResponder', () {
-    test('method exists and returns Future<DispatchResult>', () {
+    test('method exists and returns Future<DispatchResult>', () async {
       final result = ApiService.dispatchResponder('test-case-123');
       expect(result, isA<Future<DispatchResult>>());
+      result.ignore();
     });
   });
 
   group('ApiService - getAnalytics', () {
-    test('method exists and returns Future<Map<String, dynamic>>', () {
+    test('method exists and returns Future<Map<String, dynamic>>', () async {
       final result = ApiService.getAnalytics();
       expect(result, isA<Future<Map<String, dynamic>>>());
+      result.ignore();
     });
   });
 
   group('ApiService - getEmergencyFallback', () {
-    test('method exists and returns Future<Map<String, dynamic>>', () {
+    test('method exists and returns Future<Map<String, dynamic>>', () async {
       final result = ApiService.getEmergencyFallback('test-case-456');
       expect(result, isA<Future<Map<String, dynamic>>>());
+      result.ignore();
     });
 
-    test('method takes a caseId parameter', () {
+    test('method takes a caseId parameter', () async {
       // Verify the method accepts a String caseId
-      ApiService.getEmergencyFallback('test-case-789');
+      final result = ApiService.getEmergencyFallback('test-case-789');
+      result.ignore();
     });
   });
 
@@ -56,7 +64,7 @@ void main() {
   });
 
   group('ApiService - sendSmsFallback', () {
-    test('method exists and returns Future<String>', () {
+    test('method exists and returns Future<String>', () async {
       // Verify the SMS fallback method exists and returns a String
       final result = ApiService.sendSmsFallback(
         caseId: 'test-case-123',
@@ -66,11 +74,12 @@ void main() {
         severity: 'High',
         emergencyType: 'medical',
       );
-      expect(result, isA<String>());
+      expect(result, isA<Future<String>>());
+      final sid = await result;
+      expect(sid, isA<String>());
     });
 
-    test('method validates Twilio credentials', () {
-      // The method should validate that required credentials are configured
+    test('method validates Twilio credentials', () async {
       // In mock mode, it returns a mock SID; in production it would throw
       // if credentials are missing
       final result = ApiService.sendSmsFallback(
@@ -82,15 +91,20 @@ void main() {
         emergencyType: 'trauma',
       );
       // In mock mode, returns a mock SID starting with SMSSID-mock-
-      expect(result, startsWith('SMSSID-mock-'));
+      final sid = await result;
+      expect(sid, startsWith('SMSSID-mock-'));
     });
 
-    test('method builds SMS body with patient details', () {
+    test('method builds SMS body with patient details', () async {
       // Verify the SMS body contains patient information
-      final smsBody = ApiService
-          .sendSmsFallback(caseId: 'test', latitude: 0.0, longitude: 0.0,
-              patientName: 'John Doe', severity: 'High', emergencyType: 'medical');
-      // In the mock implementation, the body is built but not sent
+      final smsBody = await ApiService.sendSmsFallback(
+        caseId: 'test',
+        latitude: 0.0,
+        longitude: 0.0,
+        patientName: 'John Doe',
+        severity: 'High',
+        emergencyType: 'medical',
+      );
       // The method should return a String SID
       expect(smsBody, startsWith('SMSSID-mock-'));
     });

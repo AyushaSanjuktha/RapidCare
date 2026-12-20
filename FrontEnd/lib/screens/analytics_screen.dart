@@ -74,7 +74,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             const SizedBox(height: 16),
             Text('Error loading analytics: $_error'),
             const SizedBox(height: 16),
-            ElevatedButton.onPressed(
+            ElevatedButton(
               onPressed: _fetchAnalytics,
               child: const Text('Retry'),
             ),
@@ -146,9 +146,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   Widget _buildSeverityChart() {
     final severityLabels = ['Low', 'Low-Medium', 'Medium', 'Medium-High', 'High'];
-    final severityColors = AppColors.severityColor('Low') == AppColors.sevLow
-        ? [sevLow, sevMedium, sevMedium, sevHigh, sevHigh]
-        : [sevLow, sevMedium, sevMedium, sevHigh, sevHigh];
+    final severityColors = [AppColors.sevLow, AppColors.sevMedium, AppColors.sevMedium, AppColors.sevHigh, AppColors.sevHigh];
 
     return Wrap(
       spacing: 12,

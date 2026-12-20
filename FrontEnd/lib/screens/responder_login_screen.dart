@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../utils/theme.dart';
+import 'responder_dashboard.dart';
 
 /// Responder login screen where responders enter their ID to access the dashboard.
 /// In a full implementation, this would validate against a backend auth service.
