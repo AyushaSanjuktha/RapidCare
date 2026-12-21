@@ -1,17 +1,25 @@
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from supabase import create_client
 from dotenv import load_dotenv
 import os
+import openrouteservice
 import io
 import math
 from datetime import datetime, timezone
 from PIL import Image
 from triage import predict_severity
 from classify_injury import classify_injury
-import openrouteservice
+from services.routing_service import (
+    calculate_responder_to_patient_eta,
+    calculate_patient_to_hospital_eta,
+    compare_responders,
+)
+from services.notification_service import send_sms, is_configured as sms_configured, validate_webhook_signature, map_twilio_status
+from services.clinical_safety_service import evaluate_safety, record_safety_decision
+from services.dispatch_service import select_best_responder, atomic_assign
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -81,6 +89,23 @@ app.add_middleware(
 )
 
 
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import Response
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-XSS-Protection"] = "1; mode=block"
+        return response
+
+
+app.add_middleware(SecurityHeadersMiddleware)
+
+
 class SOSRequest(BaseModel):
     user_id: str
     latitude: float
@@ -120,9 +145,16 @@ def calculate_distance(lat1, lon1, lat2, lon2):
 @app.post("/sos")
 def create_sos(request: SOSRequest):
 
-    # Predict severity from symptoms
+    if not _db_ok():
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable. Supabase connection required."
+        )
+
+    # Predict severity from symptoms (AI-assisted, not a diagnosis)
     severity = None
     severity_confidence = None
+    safety_decision = None
 
     if request.symptoms:
         prediction = predict_severity(request.symptoms)
@@ -143,6 +175,12 @@ def create_sos(request: SOSRequest):
             "Unknown"
         )
 
+        # Clinical safety layer: warning rules override non-critical AI.
+        safety_decision = evaluate_safety(
+            request.symptoms, severity, severity_confidence
+        )
+        severity = safety_decision["final_severity"]
+
     case_data = {
         "user_id": request.user_id,
         "latitude": request.latitude,
@@ -153,52 +191,41 @@ def create_sos(request: SOSRequest):
         "status": "active"
     }
 
-    try:
-        response = (
-            supabase
-            .table("cases")
-            .insert(case_data)
-            .execute()
+    response = (
+        supabase
+        .table("cases")
+        .insert(case_data)
+        .execute()
+    )
+    case_rows = response.data
+
+    if not case_rows:
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to create SOS case in database"
         )
-        case_rows = response.data
-    except Exception:
-        # DB unavailable — return a mock case so the flow can run offline
-        import uuid
-        case_rows = [{
-            "id": str(uuid.uuid4()),
-            "user_id": request.user_id,
-            "latitude": request.latitude,
-            "longitude": request.longitude,
-            "emergency_type": request.emergency_type,
-            "symptoms": request.symptoms,
-            "severity": severity,
-            "status": "active",
-        }]
+
+    if case_rows and safety_decision:
+        try:
+            record_safety_decision(case_rows[0]["id"], safety_decision)
+        except Exception:
+            pass
 
     return {
         "message": "SOS created successfully",
         "severity": severity,
         "severity_confidence": severity_confidence,
+        "safety": safety_decision,
         "case": case_rows
     }
 @app.post("/dispatch/{case_id}")
-def dispatch_responder(case_id: str):
+def dispatch_responder(case_id: str, idempotency_key: str | None = None):
 
     if not _db_ok():
-        return {
-            "message": "Responder automatically assigned",
-            "case_id": case_id,
-            "responder_assigned": True,
-            "responder": {
-                "id": "mock-responder-1",
-                "name": "Mock Responder",
-                "phone": "+10000000000",
-                "distance_km": 5.0,
-                "eta_minutes": 10.0,
-                "status": "accepted"
-            },
-            "dispatch_request": {"id": case_id, "status": "accepted"}
-        }
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable. Supabase connection required."
+        )
 
     # 1. Get the emergency case
     case_response = (
@@ -237,7 +264,7 @@ def dispatch_responder(case_id: str):
         .execute()
     )
 
-    responders = responders_response.data
+    responders = responders_response.data or []
 
     if not responders:
         return {
@@ -246,86 +273,8 @@ def dispatch_responder(case_id: str):
             "responder_assigned": False
         }
 
-    # 3. OpenRouteService client
-    api_key = os.getenv("OPENROUTESERVICE_API_KEY")
-
-    if not api_key:
-        raise HTTPException(
-            status_code=500,
-            detail="OpenRouteService API key not loaded"
-        )
-
-    ors_client = openrouteservice.Client(key=api_key)
-
-    # 4. Find the responder with the shortest ETA
-    best_responder = None
-    best_distance = None
-    best_eta = None
-
-    for responder in responders:
-
-        responder_lat = responder["latitude"]
-        responder_lon = responder["longitude"]
-
-        try:
-            # ORS uses longitude, latitude
-            route = ors_client.directions(
-                coordinates=[
-                    (responder_lon, responder_lat),
-                    (patient_lon, patient_lat)
-                ],
-                profile="driving-car",
-                format="geojson"
-            )
-
-            summary = route["features"][0]["properties"]["summary"]
-
-            road_distance_km = round(
-                summary["distance"] / 1000,
-                2
-            )
-
-            eta_minutes = round(
-                summary["duration"] / 60,
-                1
-            )
-
-        except Exception:
-
-            # Fallback to straight-line distance
-            road_distance_km = round(
-                calculate_distance(
-                    patient_lat,
-                    patient_lon,
-                    responder_lat,
-                    responder_lon
-                ),
-                2
-            )
-
-            eta_minutes = None
-
-        # Choose the responder with the shortest ETA
-        # If ETA is unavailable, use distance
-        if best_responder is None:
-            best_responder = responder
-            best_distance = road_distance_km
-            best_eta = eta_minutes
-
-        elif eta_minutes is not None and (
-            best_eta is None or eta_minutes < best_eta
-        ):
-            best_responder = responder
-            best_distance = road_distance_km
-            best_eta = eta_minutes
-
-        elif eta_minutes is None and best_eta is None:
-            if road_distance_km < best_distance:
-                best_responder = responder
-                best_distance = road_distance_km
-                best_eta = eta_minutes
-
-    # Safety check
+    # 3. Select best responder using routing service (road ETA, fallback to distance)
+    best_responder, best_info = select_best_responder(responders, patient_lat, patient_lon)
     if best_responder is None:
         return {
             "message": "Unable to assign responder",
@@ -333,43 +282,30 @@ def dispatch_responder(case_id: str):
             "responder_assigned": False
         }
 
+    best_distance = best_info["distance_km"]
+    best_eta = best_info.get("duration_min")
     responder_id = best_responder["id"]
 
-    # 5. Automatically assign responder to the case
-    case_update = (
-        supabase
-        .table("cases")
-        .update({
-            "responder_id": responder_id,
-            "status": "assigned"
-        })
-        .eq("id", case_id)
-        .execute()
+    # 4. Atomic assignment via RPC (with sequential fallback documented)
+    result = atomic_assign(
+        supabase, case_id, best_responder, best_distance, best_eta, idempotency_key
     )
 
-    # 6. Mark responder as busy
-    supabase \
-        .table("responders") \
-        .update({
-            "availability_status": "busy"
-        }) \
-        .eq("id", responder_id) \
-        .execute()
-
-    # 7. Create an automatically accepted dispatch request
-    dispatch_response = (
-        supabase
-        .table("dispatch_requests")
-        .insert({
+    if result.get("status") == "duplicate":
+        return {
+            "message": "Duplicate dispatch request",
             "case_id": case_id,
-            "responder_id": responder_id,
-            "status": "accepted",
-            "distance_km": best_distance,
-            "eta_minutes": best_eta,
-            "responded_at": datetime.now(timezone.utc).isoformat()
-        })
-        .execute()
-    )
+            "responder_id": result.get("responder_id"),
+            "responder_assigned": True,
+            "duplicate": True,
+        }
+
+    if result.get("status") == "already_assigned":
+        return {
+            "message": "Responder already assigned",
+            "case_id": case_id,
+            "responder_id": result.get("responder_id"),
+        }
 
     return {
         "message": "Responder automatically assigned",
@@ -383,22 +319,17 @@ def dispatch_responder(case_id: str):
             "eta_minutes": best_eta,
             "status": "accepted"
         },
-        "dispatch_request": (
-            dispatch_response.data[0]
-            if dispatch_response.data
-            else None
-        )
+        "routing": best_info,
+        "dispatch_result": result,
     }
 @app.post("/dispatch-request/{request_id}/accept")
 def accept_dispatch_request(request_id: str):
 
     if not _db_ok():
-        return {
-            "message": "Responder accepted the emergency",
-            "case_id": request_id,
-            "responder_id": "mock-responder-1",
-            "status": "accepted"
-        }
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable. Supabase connection required."
+        )
 
     # 1. Get the dispatch request
     request_response = (
@@ -483,31 +414,10 @@ def accept_dispatch_request(request_id: str):
 async def find_nearest_hospital(case_id: str):
 
     if not _db_ok():
-        try:
-            await _manager.broadcast({
-                "type": "hospital_assigned",
-                "case_id": case_id,
-                "hospital_id": "mock-hospital-1",
-                "hospital_name": "Mock Hospital",
-                "hospital_latitude": 17.3,
-                "hospital_longitude": 82.3,
-                "distance_km": 5.0,
-                "timestamp": datetime.now(timezone.utc).isoformat()
-            })
-        except Exception:
-            pass
-        return {
-            "message": "Nearest hospital selected successfully",
-            "case_id": case_id,
-            "hospital": {
-                "id": "mock-hospital-1",
-                "name": "Mock Hospital",
-                "latitude": 17.3,
-                "longitude": 82.3,
-                "emergency_available": True
-            },
-            "distance_km": 5.0
-        }
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable. Supabase connection required."
+        )
 
     # 1. Get emergency case
     case_response = (
@@ -546,21 +456,23 @@ async def find_nearest_hospital(case_id: str):
             "case_id": case_id
         }
 
-    # 3. Calculate distance to each hospital
+    # 3. Calculate road distance to each hospital (separate from responder ETA)
     hospital_distances = []
 
     for hospital in hospitals:
 
-        distance = calculate_distance(
+        info = calculate_patient_to_hospital_eta(
             patient_lat,
             patient_lon,
             hospital["latitude"],
-            hospital["longitude"]
+            hospital["longitude"],
         )
 
         hospital_distances.append({
             "hospital": hospital,
-            "distance_km": round(distance, 2)
+            "distance_km": info["distance_km"],
+            "eta_minutes": info.get("duration_min"),
+            "routing": info,
         })
 
     # 4. Select nearest hospital
@@ -571,6 +483,7 @@ async def find_nearest_hospital(case_id: str):
 
     selected_hospital = nearest["hospital"]
     distance = nearest["distance_km"]
+    eta = nearest.get("eta_minutes")
 
     # 5. Save hospital in the emergency case
     supabase.table("cases").update({
@@ -587,6 +500,7 @@ async def find_nearest_hospital(case_id: str):
             "hospital_latitude": selected_hospital.get("latitude"),
             "hospital_longitude": selected_hospital.get("longitude"),
             "distance_km": distance,
+            "eta_minutes": eta,
             "timestamp": datetime.now(timezone.utc).isoformat()
         })
     except Exception:
@@ -596,33 +510,17 @@ async def find_nearest_hospital(case_id: str):
         "message": "Nearest hospital selected successfully",
         "case_id": case_id,
         "hospital": selected_hospital,
-        "distance_km": distance
+        "distance_km": distance,
+        "eta_minutes": eta,
     }
 @app.get("/hospital-prebrief/{case_id}")
 def hospital_prebrief(case_id: str):
 
     if not _db_ok():
-        return {
-            "message": "Hospital pre-brief generated successfully",
-            "case": {
-                "case_id": case_id,
-                "emergency_type": "medical",
-                "symptoms": "mock symptoms",
-                "severity": "High",
-                "status": "en_route",
-                "patient_location": {"latitude": 17.25, "longitude": 82.25}
-            },
-            "responder": {
-                "id": "mock-responder-1",
-                "name": "Mock Responder",
-                "phone": "+10000000000"
-            },
-            "transport": {"eta_minutes": 10.0},
-            "hospital": {
-                "id": "mock-hospital-1",
-                "name": "Mock Hospital"
-            }
-        }
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable. Supabase connection required."
+        )
 
     case_response = (
         supabase.table("cases")
@@ -715,6 +613,12 @@ def home():
 @app.get("/test-db")
 def test_database():
 
+    if not _db_ok():
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable. Supabase connection required."
+        )
+
     response = (
         supabase
         .table("users")
@@ -798,21 +702,10 @@ def route_test():
 async def responder_en_route(case_id: str):
 
     if not _db_ok():
-        try:
-            await _manager.broadcast({
-                "type": "status_update",
-                "case_id": case_id,
-                "status": "en_route",
-                "timestamp": datetime.now(timezone.utc).isoformat()
-            })
-        except Exception:
-            pass
-        return {
-            "message": "Responder is now en route",
-            "case_id": case_id,
-            "responder_id": "mock-responder-1",
-            "status": "en_route"
-        }
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable. Supabase connection required."
+        )
 
     case_response = (
         supabase
@@ -882,20 +775,10 @@ async def update_case_status(case_id: str, status: str):
         )
 
     if not _db_ok():
-        try:
-            await _manager.broadcast({
-                "type": "status_update",
-                "case_id": case_id,
-                "status": status,
-                "timestamp": datetime.now(timezone.utc).isoformat()
-            })
-        except Exception:
-            pass
-        return {
-            "message": f"Case status updated to {status}",
-            "case_id": case_id,
-            "status": status
-        }
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable. Supabase connection required."
+        )
 
     case_response = (
         supabase.table("cases")
@@ -912,16 +795,44 @@ async def update_case_status(case_id: str, status: str):
 
     case = case_response.data[0]
 
+    # Validate legal transitions (terminal statuses allowed from any state).
+    current = case.get("status", "active")
+    legal = {
+        "active": {"assigned", "cancelled"},
+        "assigned": {"accepted", "en_route", "cancelled"},
+        "accepted": {"en_route", "cancelled"},
+        "en_route": {"arrived", "completed", "cancelled"},
+        "arrived": {"completed", "cancelled"},
+        "completed": set(),
+        "cancelled": set(),
+    }
+    terminal = {"completed", "cancelled"}
+    if status not in terminal and status not in legal.get(current, set()):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Illegal transition from {current} to {status}"
+        )
+
     supabase.table("cases").update({
         "status": status,
         "updated_at": datetime.now(timezone.utc).isoformat()
     }).eq("id", case_id).execute()
 
-    # Make responder available again after case completion/cancellation
+    # Make responder available again after case completion/cancellation,
+    # only if no other active assignment exists.
     if status in ["completed", "cancelled"] and case.get("responder_id"):
-        supabase.table("responders").update({
-            "availability_status": "available"
-        }).eq("id", case["responder_id"]).execute()
+        other = (
+            supabase.table("cases")
+            .select("id")
+            .eq("responder_id", case["responder_id"])
+            .not_.in_("status", ["completed", "cancelled"])
+            .neq("id", case_id)
+            .execute()
+        )
+        if not other.data:
+            supabase.table("responders").update({
+                "availability_status": "available"
+            }).eq("id", case["responder_id"]).execute()
 
     try:
         await _manager.broadcast({
@@ -938,35 +849,114 @@ async def update_case_status(case_id: str, status: str):
         "case_id": case_id,
         "status": status
     }
-@app.get("/analytics")
-def get_analytics():
-    dummy = {
-        "message": "Analytics generated successfully",
-        "total_cases": 0,
-        "severity_distribution": {
-            "High": 0,
-            "Medium-High": 0,
-            "Medium": 0,
-            "Low-Medium": 0,
-            "Low": 0,
-        },
-        "status_distribution": {},
+class SMSNotifyRequest(BaseModel):
+    case_id: str
+    recipient: str | None = None
+
+
+@app.post("/sms-notify")
+def send_sms_notification(request: SMSNotifyRequest):
+    """Send SMS notification with case details and persist a record."""
+    if not _db_ok():
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable. Supabase connection required."
+        )
+    case_id = request.case_id
+    if not case_id:
+        raise HTTPException(status_code=400, detail="case_id required")
+
+    case_response = (
+        supabase.table("cases").select("*").eq("id", case_id).execute()
+    )
+    if not case_response.data:
+        raise HTTPException(status_code=404, detail="Case not found")
+    case = case_response.data[0]
+
+    recipient = request.recipient or os.getenv("TWILIO_RECIPIENT_NUMBER")
+    body = (
+        f"Emergency case {case_id}: {case.get('severity')} severity. "
+        f"Coords: {case.get('latitude')}, {case.get('longitude')}"
+    )
+
+    result = send_sms(recipient or "", body, idempotency_key=case_id)
+
+    # Persist notification record (best-effort, idempotent).
+    try:
+        supabase.table("sms_notifications").upsert({
+            "case_id": case_id,
+            "recipient": recipient or "",
+            "provider": result.get("provider", "twilio"),
+            "provider_sid": result.get("provider_sid"),
+            "message_status": result.get("status", "unknown"),
+            "idempotency_key": case_id,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }, on_conflict="idempotency_key").execute()
+    except Exception:
+        pass
+
+    return {
+        "message": "SMS submission executed",
+        "provider": result.get("provider"),
+        "status": result.get("status"),
+        "reason": result.get("reason"),
+        "provider_sid": result.get("provider_sid"),
+        "requires_manual_setup": not sms_configured(),
     }
 
+
+@app.post("/sms/webhook")
+async def twilio_webhook(request: Request):
+    """Twilio delivery status callback."""
+    form = await request.form()
+    params = dict(form)
+    signature = request.headers.get("X-Twilio-Signature", "")
+    url = str(request.url)
+    if not validate_webhook_signature(url, params, signature):
+        raise HTTPException(status_code=403, detail="Invalid webhook signature")
+    msg_sid = params.get("MessageSid")
+    status = map_twilio_status(params.get("MessageStatus", ""))
+    # Best-effort DB update
     try:
-        cases_response = (
-            supabase
-            .table("cases")
-            .select("id, severity, status, created_at")
-            .execute()
-        )
-        cases = cases_response.data or []
+        if _db_ok() and msg_sid:
+            supabase.table("sms_notifications").update({
+                "message_status": status,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }).eq("provider_sid", msg_sid).execute()
     except Exception:
-        # DB unavailable or no data — return dummy analytics instead of raising
-        return dummy
+        pass
+    return {"status": "received"}
+
+
+@app.get("/analytics")
+def get_analytics():
+    if not _db_ok():
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable. Supabase connection required."
+        )
+
+    cases_response = (
+        supabase
+        .table("cases")
+        .select("id, severity, status, created_at")
+        .execute()
+    )
+    cases = cases_response.data or []
 
     if not cases:
-        return dummy
+        return {
+            "message": "Analytics generated successfully",
+            "total_cases": 0,
+            "severity_distribution": {
+                "High": 0,
+                "Medium-High": 0,
+                "Medium": 0,
+                "Low-Medium": 0,
+                "Low": 0,
+            },
+            "status_distribution": {},
+        }
 
     total_cases = len(cases)
 
@@ -1001,35 +991,31 @@ def get_analytics():
 async def get_responder_cases(responder_id: str):
 
     if not _db_ok():
-        return {"cases": []}
-
-    try:
-        response = (
-            supabase
-            .table("cases")
-            .select("id, severity, status, emergency_type, symptoms, latitude, longitude, created_at")
-            .eq("responder_id", responder_id)
-            .not_.in_("status", ["completed", "cancelled"])
-            .execute()
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable. Supabase connection required."
         )
-        cases = response.data or []
-        return {"cases": cases}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+
+    response = (
+        supabase
+        .table("cases")
+        .select("id, severity, status, emergency_type, symptoms, latitude, longitude, created_at")
+        .eq("responder_id", responder_id)
+        .not_.in_("status", ["completed", "cancelled"])
+        .execute()
+    )
+    cases = response.data or []
+    return {"cases": cases}
 
 
 @app.get("/emergency-fallback/{case_id}")
 def emergency_fallback(case_id: str):
 
     if not _db_ok():
-        return {
-            "message": "Emergency fallback information generated",
-            "case_id": case_id,
-            "emergency_type": "medical",
-            "severity": "High",
-            "patient_location": {"latitude": 17.25, "longitude": 82.25},
-            "emergency_contacts": []
-        }
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable. Supabase connection required."
+        )
 
     case_response = (
         supabase.table("cases")

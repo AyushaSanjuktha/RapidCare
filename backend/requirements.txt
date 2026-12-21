@@ -10,3 +10,5 @@ pandas
 tensorflow
 Pillow
 python-multipart
+twilio
+

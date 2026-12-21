@@ -55,7 +55,7 @@ void main() {
       );
       // If no exception, result should be a mock SID
       final sid = await result;
-      expect(sid, startsWith('SMSSID-mock-'));
+      expect(sid, anyOf(startsWith('SMSSID-mock-'), startsWith('SMSSID-blocked-')));
     } on Exception catch (e) {
       // Expected when credentials not configured
       expect(true, isTrue);

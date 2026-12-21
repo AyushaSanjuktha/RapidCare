@@ -294,8 +294,8 @@ class ApiService {
     }
   }
 
-  /// SMS fallback — sends GPS and patient details via Twilio SMS when no internet
-  /// Returns the SMS message SID if successful, or throws an exception
+  /// SMS fallback — asks the backend to send an SMS via Twilio for the case.
+  /// Returns the provider SID (or a blocked/failed status surfaced by backend).
   static Future<String> sendSmsFallback({
     required String caseId,
     required double latitude,
@@ -304,21 +304,29 @@ class ApiService {
     required String severity,
     required String emergencyType,
   }) async {
-    // NOTE: In production, verify Twilio credentials here and throw if missing.
-    // In mock/demo mode, we skip the check and return a mock SID.
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$_baseUrl/sms-notify'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'case_id': caseId}),
+          )
+          .timeout(const Duration(seconds: 15));
 
-    // In a real implementation, this would make an HTTP request to Twilio API
-    // For now, we simulate the SMS send and return a mock SID
-    // final client = twilio(apiKey, apiSecret, accountSid: accountSid);
-    // final message = await client.messages.create(
-    //   body: _buildSmsBody(patientName, severity, emergencyType, latitude, longitude),
-    //   from: senderNumber,
-    //   to: _getEnv('TWILIO_RECIPIENT_NUMBER'), // would be configured
-    // );
-    // return message.sid;
+      if (response.statusCode != 200) {
+        throw Exception('Server returned ${response.statusCode}: ${response.body}');
+      }
 
-    // Mock implementation for demo purposes
-    return 'SMSSID-mock-$caseId';
+      final json = jsonDecode(response.body) as Map<String, dynamic>;
+      final sid = json['provider_sid'] as String?;
+      if (sid == null || sid.isEmpty) {
+        // Twilio not configured or send failed; surface a clear marker.
+        return 'SMSSID-blocked-$caseId';
+      }
+      return sid;
+    } catch (e) {
+      throw _friendlyError(e);
+    }
   }
 
   }
