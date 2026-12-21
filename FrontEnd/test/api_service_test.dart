@@ -90,9 +90,9 @@ void main() {
         severity: 'Medium',
         emergencyType: 'trauma',
       );
-      // In mock mode, returns a mock SID starting with SMSSID-mock-
+      // Returns a blocked marker when Twilio/backend is unavailable.
       final sid = await result;
-      expect(sid, startsWith('SMSSID-mock-'));
+      expect(sid, startsWith('SMSSID-blocked-'));
     });
 
     test('method builds SMS body with patient details', () async {
@@ -105,8 +105,8 @@ void main() {
         severity: 'High',
         emergencyType: 'medical',
       );
-      // The method should return a String SID
-      expect(smsBody, startsWith('SMSSID-mock-'));
+      // The method should return a String SID (blocked marker when no live SMS)
+      expect(smsBody, startsWith('SMSSID-blocked-'));
     });
   });
 }

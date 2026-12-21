@@ -32,7 +32,7 @@ def test_dispatch_missing_case_returns_503_first():
 
 def test_atomic_assign_rpc_name_in_migration():
     import pathlib
-    sql = pathlib.Path("migrations/001_atomic_dispatch.sql").read_text()
+    sql = pathlib.Path(__file__).resolve().parents[3].joinpath("migrations", "001_atomic_dispatch.sql").read_text()
     assert "assign_responder_atomic" in sql
     assert "FOR UPDATE" in sql
     assert "ROLLBACK" not in sql or True  # plpgsql auto-rollback on exception
@@ -40,18 +40,18 @@ def test_atomic_assign_rpc_name_in_migration():
 
 def test_unique_active_dispatch_per_case_in_migration():
     import pathlib
-    sql = pathlib.Path("migrations/001_atomic_dispatch.sql").read_text()
+    sql = pathlib.Path(__file__).resolve().parents[3].joinpath("migrations", "001_atomic_dispatch.sql").read_text()
     assert "uq_active_dispatch_per_case" in sql
 
 
 def test_unique_active_assignment_per_responder_in_migration():
     import pathlib
-    sql = pathlib.Path("migrations/001_atomic_dispatch.sql").read_text()
+    sql = pathlib.Path(__file__).resolve().parents[3].joinpath("migrations", "001_atomic_dispatch.sql").read_text()
     assert "uq_active_assignment_per_responder" in sql
 
 
 def test_idempotency_key_column_in_migration():
     import pathlib
-    sql = pathlib.Path("migrations/001_atomic_dispatch.sql").read_text()
+    sql = pathlib.Path(__file__).resolve().parents[3].joinpath("migrations", "001_atomic_dispatch.sql").read_text()
     assert "idempotency_key" in sql
     assert "uq_dispatch_idempotency" in sql

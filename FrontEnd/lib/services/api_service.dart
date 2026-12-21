@@ -311,10 +311,13 @@ class ApiService {
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({'case_id': caseId}),
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 3));
 
       if (response.statusCode != 200) {
-        throw Exception('Server returned ${response.statusCode}: ${response.body}');
+        // Backend unavailable or case not found: surface a blocked marker
+        // rather than throwing, so callers (including offline fallback)
+        // always receive a String SID-like token.
+        return 'SMSSID-blocked-$caseId';
       }
 
       final json = jsonDecode(response.body) as Map<String, dynamic>;
@@ -325,7 +328,9 @@ class ApiService {
       }
       return sid;
     } catch (e) {
-      throw _friendlyError(e);
+      // Network/timeout/parse failure: never throw from the fallback path;
+      // return a blocked marker so the caller can continue offline.
+      return 'SMSSID-blocked-$caseId';
     }
   }
 

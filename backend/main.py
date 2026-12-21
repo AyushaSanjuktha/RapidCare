@@ -475,10 +475,16 @@ async def find_nearest_hospital(case_id: str):
             "routing": info,
         })
 
-    # 4. Select nearest hospital
+    # 4. Select nearest hospital by road ETA when available, else by distance.
+    def _hospital_key(x):
+        eta = x.get("eta_minutes")
+        if eta is not None:
+            return (0, eta)
+        return (1, x["distance_km"])
+
     nearest = min(
         hospital_distances,
-        key=lambda x: x["distance_km"]
+        key=_hospital_key
     )
 
     selected_hospital = nearest["hospital"]
