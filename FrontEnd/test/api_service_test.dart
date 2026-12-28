@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'package:rapidcare_app/models/emergency_case.dart';
 import 'package:rapidcare_app/models/responder.dart';
@@ -73,15 +75,17 @@ void main() {
         patientName: 'Test Patient',
         severity: 'High',
         emergencyType: 'medical',
+        client: MockClient((request) async {
+          expect(request.url.path, '/sms-notify');
+          return http.Response('{"provider_sid":"SM123"}', 200);
+        }),
       );
       expect(result, isA<Future<String>>());
       final sid = await result;
-      expect(sid, isA<String>());
+      expect(sid, 'SM123');
     });
 
-    test('method validates Twilio credentials', () async {
-      // In mock mode, it returns a mock SID; in production it would throw
-      // if credentials are missing
+    test('reports a blocked SMS submission', () async {
       final result = ApiService.sendSmsFallback(
         caseId: 'test-case-789',
         latitude: 17.25,
@@ -89,24 +93,23 @@ void main() {
         patientName: 'Test Patient',
         severity: 'Medium',
         emergencyType: 'trauma',
+        client: MockClient((_) async => http.Response(
+            '{"status":"blocked","reason":"missing_credentials"}', 200)),
       );
-      // Returns a blocked marker when Twilio/backend is unavailable.
-      final sid = await result;
-      expect(sid, startsWith('SMSSID-blocked-'));
+      await expectLater(result, throwsException);
     });
 
-    test('method builds SMS body with patient details', () async {
-      // Verify the SMS body contains patient information
-      final smsBody = await ApiService.sendSmsFallback(
+    test('reports an unavailable SMS service', () async {
+      final result = ApiService.sendSmsFallback(
         caseId: 'test',
         latitude: 0.0,
         longitude: 0.0,
         patientName: 'John Doe',
         severity: 'High',
         emergencyType: 'medical',
+        client: MockClient((_) async => http.Response('unavailable', 503)),
       );
-      // The method should return a String SID (blocked marker when no live SMS)
-      expect(smsBody, startsWith('SMSSID-blocked-'));
+      await expectLater(result, throwsException);
     });
   });
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../utils/theme.dart';
 import '../models/emergency_case.dart';
 import '../models/injury_classification.dart';
@@ -210,11 +211,23 @@ class _SeverityScreenState extends State<SeverityScreen> {
             
             if (_dispatchResult != null && _dispatchResult!.wasAssigned)
               OutlinedButton.icon(
-                onPressed: () {
+                onPressed: () async {
+                  final phone = _dispatchResult?.responderPhone?.trim();
+                  if (phone == null || phone.isEmpty) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Responder phone number is unavailable.')),
+                    );
+                    return;
+                  }
+                  var launched = false;
+                  try {
+                    launched = await launchUrl(Uri(scheme: 'tel', path: phone));
+                  } catch (_) {
+                    // Show the same actionable message for unsupported platforms.
+                  }
+                  if (!context.mounted || launched) return;
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content: Text(
-                            'Calling is a placeholder — wire to real responder phone once available.')),
+                    const SnackBar(content: Text('Could not open the phone app.')),
                   );
                 },
                 icon: const Icon(Icons.call_outlined),
@@ -237,7 +250,7 @@ class _SeverityScreenState extends State<SeverityScreen> {
                     if (!mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text('SMS fallback sent (SID: $sid)'),
+                        content: Text('SMS submitted (SID: $sid); delivery is not confirmed.'),
                         backgroundColor: AppColors.sevLow,
                       ),
                     );
@@ -252,7 +265,7 @@ class _SeverityScreenState extends State<SeverityScreen> {
                   }
                 },
                 icon: const Icon(Icons.sms_outlined),
-                label: const Text('Offline SMS Fallback'),
+                label: const Text('Send SMS notification'),
               ),
             ),
             const SizedBox(height: 24),

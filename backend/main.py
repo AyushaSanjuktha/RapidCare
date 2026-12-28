@@ -1,7 +1,7 @@
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from supabase import create_client
 from dotenv import load_dotenv
 import os
@@ -60,16 +60,12 @@ class _LazySupabase:
 
 supabase = _LazySupabase()
 
-_DB_OK = None
 def _db_ok():
-    global _DB_OK
-    if _DB_OK is None:
-        try:
-            supabase.table("cases").select("id").limit(1).execute()
-            _DB_OK = True
-        except Exception:
-            _DB_OK = False
-    return _DB_OK
+    try:
+        supabase.table("cases").select("id").limit(1).execute()
+        return True
+    except Exception:
+        return False
 
 app = FastAPI(title="RapidCare API")
 
@@ -108,8 +104,8 @@ app.add_middleware(SecurityHeadersMiddleware)
 
 class SOSRequest(BaseModel):
     user_id: str
-    latitude: float
-    longitude: float
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
     emergency_type: str
     symptoms: str | None = None
 
@@ -175,11 +171,11 @@ def create_sos(request: SOSRequest):
             "Unknown"
         )
 
-        # Clinical safety layer: warning rules override non-critical AI.
-        safety_decision = evaluate_safety(
-            request.symptoms, severity, severity_confidence
-        )
-        severity = safety_decision["final_severity"]
+    # Missing symptoms also require human review; do not invent a prediction.
+    safety_decision = evaluate_safety(
+        request.symptoms, severity, severity_confidence
+    )
+    severity = safety_decision["final_severity"]
 
     case_data = {
         "user_id": request.user_id,
@@ -218,6 +214,24 @@ def create_sos(request: SOSRequest):
         "safety": safety_decision,
         "case": case_rows
     }
+def _existing_assignment_response(case_id, responder_id, message, *, duplicate=False):
+    """Return the same responder fields used by a new dispatch response."""
+    rows = (supabase.table("responders").select("id,name,phone")
+            .eq("id", responder_id).execute().data or [])
+    dispatches = (supabase.table("dispatch_requests")
+                  .select("distance_km,eta_minutes,status")
+                  .eq("case_id", case_id).eq("responder_id", responder_id)
+                  .in_("status", ["pending", "accepted", "assigned", "en_route"])
+                  .limit(1).execute().data or [])
+    responder = rows[0] if rows else {"id": responder_id}
+    if dispatches:
+        responder = {**responder, **dispatches[0]}
+    return {
+        "message": message, "case_id": case_id, "responder_id": responder_id,
+        "responder_assigned": True, "responder": responder, "duplicate": duplicate,
+    }
+
+
 @app.post("/dispatch/{case_id}")
 def dispatch_responder(case_id: str, idempotency_key: str | None = None):
 
@@ -246,11 +260,7 @@ def dispatch_responder(case_id: str, idempotency_key: str | None = None):
 
     # If a responder is already assigned, don't assign another one
     if case.get("responder_id"):
-        return {
-            "message": "Responder already assigned",
-            "case_id": case_id,
-            "responder_id": case["responder_id"]
-        }
+        return _existing_assignment_response(case_id, case["responder_id"], "Responder already assigned")
 
     patient_lat = case["latitude"]
     patient_lon = case["longitude"]
@@ -286,26 +296,26 @@ def dispatch_responder(case_id: str, idempotency_key: str | None = None):
     best_eta = best_info.get("duration_min")
     responder_id = best_responder["id"]
 
-    # 4. Atomic assignment via RPC (with sequential fallback documented)
+    # 4. Atomic assignment via the transactional database RPC.
     result = atomic_assign(
         supabase, case_id, best_responder, best_distance, best_eta, idempotency_key
     )
 
     if result.get("status") == "duplicate":
-        return {
-            "message": "Duplicate dispatch request",
-            "case_id": case_id,
-            "responder_id": result.get("responder_id"),
-            "responder_assigned": True,
-            "duplicate": True,
-        }
+        existing = (supabase.table("dispatch_requests").select("case_id")
+                    .eq("id", result.get("dispatch_id")).execute().data or [])
+        if not existing or str(existing[0]["case_id"]) != case_id:
+            raise HTTPException(status_code=409, detail="Idempotency key belongs to another case")
+        return _existing_assignment_response(case_id, result["responder_id"],
+                                             "Duplicate dispatch request", duplicate=True)
 
     if result.get("status") == "already_assigned":
-        return {
-            "message": "Responder already assigned",
-            "case_id": case_id,
-            "responder_id": result.get("responder_id"),
-        }
+        return _existing_assignment_response(case_id, result["responder_id"], "Responder already assigned")
+
+    if result.get("status") != "assigned":
+        if result.get("status") == "case_not_found":
+            raise HTTPException(status_code=404, detail="Emergency case not found")
+        raise HTTPException(status_code=409, detail="Case or responder is no longer available for dispatch")
 
     return {
         "message": "Responder automatically assigned",
@@ -331,85 +341,12 @@ def accept_dispatch_request(request_id: str):
             detail="Database unavailable. Supabase connection required."
         )
 
-    # 1. Get the dispatch request
-    request_response = (
-        supabase
-        .table("dispatch_requests")
-        .select("*")
-        .eq("id", request_id)
-        .execute()
-    )
-
-    if not request_response.data:
-        raise HTTPException(
-            status_code=404,
-            detail="Dispatch request not found"
-        )
-
-    dispatch_request = request_response.data[0]
-
-    # 2. Check if request is still pending
-    if dispatch_request["status"] != "pending":
-        raise HTTPException(
-            status_code=400,
-            detail="Dispatch request is no longer pending"
-        )
-
-    case_id = dispatch_request["case_id"]
-    responder_id = dispatch_request["responder_id"]
-
-    # 3. Check whether another responder already accepted
-    case_response = (
-        supabase
-        .table("cases")
-        .select("*")
-        .eq("id", case_id)
-        .execute()
-    )
-
-    if not case_response.data:
-        raise HTTPException(
-            status_code=404,
-            detail="Emergency case not found"
-        )
-
-    case = case_response.data[0]
-
-    if case["responder_id"] is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="Another responder has already accepted this case"
-        )
-
-    # 4. Assign responder to the case
-    supabase.table("cases").update({
-        "responder_id": responder_id
-    }).eq("id", case_id).execute()
-
-    # 5. Mark responder as busy
-    supabase.table("responders").update({
-        "availability_status": "busy"
-    }).eq("id", responder_id).execute()
-
-    # 6. Mark this request as accepted
-    supabase.table("dispatch_requests").update({
-        "status": "accepted",
-        "responded_at": datetime.now(timezone.utc).isoformat()
-    }).eq("id", request_id).execute()
-
-    # 7. Cancel all other pending requests for this case
-    supabase.table("dispatch_requests").update({
-        "status": "cancelled"
-    }).eq("case_id", case_id).eq(
-        "status", "pending"
-    ).neq("id", request_id).execute()
-
-    return {
-        "message": "Responder accepted the emergency",
-        "case_id": case_id,
-        "responder_id": responder_id,
-        "status": "accepted"
-    }
+    result = supabase.rpc("accept_dispatch_atomic", {"p_request_id": request_id}).execute().data
+    error = result.get("error")
+    if error:
+        code = 404 if error in {"request_not_found", "case_not_found"} else 409
+        raise HTTPException(status_code=code, detail=error)
+    return {"message": "Responder accepted the emergency", **result}
 @app.post("/hospital/{case_id}")
 async def find_nearest_hospital(case_id: str):
 
@@ -562,7 +499,7 @@ def hospital_prebrief(case_id: str):
             .select("eta_minutes, distance_km")
             .eq("case_id", case_id)
             .eq("responder_id", case["responder_id"])
-            .eq("status", "accepted")
+            .in_("status", ["accepted", "assigned", "en_route"])
             .execute()
         )
 
@@ -625,22 +562,11 @@ def test_database():
             detail="Database unavailable. Supabase connection required."
         )
 
-    response = (
-        supabase
-        .table("users")
-        .select("*")
-        .limit(5)
-        .execute()
-    )
-
-    return {
-        "message": "Supabase connection successful",
-        "users": response.data
-    }
+    return {"message": "Supabase connection successful"}
 
 @app.websocket("/ws/hospital/{case_id}")
 async def hospital_websocket(websocket: WebSocket, case_id: str):
-    await _manager.connect(websocket)
+    await _manager.connect(websocket, case_id)
     try:
         while True:
             # Keep connection alive, wait for client messages or just maintain
@@ -706,65 +632,24 @@ def route_test():
         )
 @app.post("/case/{case_id}/en-route")
 async def responder_en_route(case_id: str):
+    return await _transition_case(case_id, "en_route")
 
+
+async def _transition_case(case_id: str, status: str):
     if not _db_ok():
-        raise HTTPException(
-            status_code=503,
-            detail="Database unavailable. Supabase connection required."
-        )
-
-    case_response = (
-        supabase
-        .table("cases")
-        .select("*")
-        .eq("id", case_id)
-        .execute()
-    )
-
-    if not case_response.data:
-        raise HTTPException(
-            status_code=404,
-            detail="Emergency case not found"
-        )
-
-    case = case_response.data[0]
-
-    if not case.get("responder_id"):
-        raise HTTPException(
-            status_code=400,
-            detail="No responder has accepted this case"
-        )
-
-    # A responder may be assigned either by the automatic dispatcher
-    # (status "assigned") or by manually accepting a dispatch request on a
-    # case that is still "active". Both are valid starting points.
-    if case["status"] not in {"active", "assigned"}:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Case is already {case['status']}"
-        )
-
-    supabase.table("cases").update({
-        "status": "en_route",
-        "updated_at": datetime.now(timezone.utc).isoformat()
-    }).eq("id", case_id).execute()
-
-    try:
-        await _manager.broadcast({
-            "type": "status_update",
-            "case_id": case_id,
-            "status": "en_route",
-            "timestamp": datetime.now(timezone.utc).isoformat()
-        })
-    except Exception:
-        pass
-
-    return {
-        "message": "Responder is now en route",
-        "case_id": case_id,
-        "responder_id": case["responder_id"],
-        "status": "en_route"
-    }
+        raise HTTPException(status_code=503, detail="Database unavailable. Supabase connection required.")
+    result = supabase.rpc("transition_case_atomic", {
+        "p_case_id": case_id, "p_status": status,
+    }).execute().data
+    if result.get("error") == "case_not_found":
+        raise HTTPException(status_code=404, detail="Emergency case not found")
+    if result.get("error"):
+        raise HTTPException(status_code=400, detail=f"Illegal transition from {result.get('current_status')} to {status}")
+    await _manager.broadcast({
+        "type": "status_update", "case_id": case_id, "status": status,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    })
+    return {"message": f"Case status updated to {status}", **result}
 @app.post("/case/{case_id}/status")
 async def update_case_status(case_id: str, status: str):
 
@@ -780,81 +665,7 @@ async def update_case_status(case_id: str, status: str):
             detail=f"Invalid status. Use: {', '.join(allowed_statuses)}"
         )
 
-    if not _db_ok():
-        raise HTTPException(
-            status_code=503,
-            detail="Database unavailable. Supabase connection required."
-        )
-
-    case_response = (
-        supabase.table("cases")
-        .select("*")
-        .eq("id", case_id)
-        .execute()
-    )
-
-    if not case_response.data:
-        raise HTTPException(
-            status_code=404,
-            detail="Emergency case not found"
-        )
-
-    case = case_response.data[0]
-
-    # Validate legal transitions (terminal statuses allowed from any state).
-    current = case.get("status", "active")
-    legal = {
-        "active": {"assigned", "cancelled"},
-        "assigned": {"accepted", "en_route", "cancelled"},
-        "accepted": {"en_route", "cancelled"},
-        "en_route": {"arrived", "completed", "cancelled"},
-        "arrived": {"completed", "cancelled"},
-        "completed": set(),
-        "cancelled": set(),
-    }
-    terminal = {"completed", "cancelled"}
-    if status not in terminal and status not in legal.get(current, set()):
-        raise HTTPException(
-            status_code=400,
-            detail=f"Illegal transition from {current} to {status}"
-        )
-
-    supabase.table("cases").update({
-        "status": status,
-        "updated_at": datetime.now(timezone.utc).isoformat()
-    }).eq("id", case_id).execute()
-
-    # Make responder available again after case completion/cancellation,
-    # only if no other active assignment exists.
-    if status in ["completed", "cancelled"] and case.get("responder_id"):
-        other = (
-            supabase.table("cases")
-            .select("id")
-            .eq("responder_id", case["responder_id"])
-            .not_.in_("status", ["completed", "cancelled"])
-            .neq("id", case_id)
-            .execute()
-        )
-        if not other.data:
-            supabase.table("responders").update({
-                "availability_status": "available"
-            }).eq("id", case["responder_id"]).execute()
-
-    try:
-        await _manager.broadcast({
-            "type": "status_update",
-            "case_id": case_id,
-            "status": status,
-            "timestamp": datetime.now(timezone.utc).isoformat()
-        })
-    except Exception:
-        pass
-
-    return {
-        "message": f"Case status updated to {status}",
-        "case_id": case_id,
-        "status": status
-    }
+    return await _transition_case(case_id, status)
 class SMSNotifyRequest(BaseModel):
     case_id: str
     recipient: str | None = None
@@ -880,26 +691,54 @@ def send_sms_notification(request: SMSNotifyRequest):
     case = case_response.data[0]
 
     recipient = request.recipient or os.getenv("TWILIO_RECIPIENT_NUMBER")
+    if not recipient or not recipient.startswith("+"):
+        raise HTTPException(status_code=400, detail="A valid international recipient number is required")
+    if not sms_configured():
+        raise HTTPException(status_code=503, detail="SMS provider is not configured")
     body = (
         f"Emergency case {case_id}: {case.get('severity')} severity. "
         f"Coords: {case.get('latitude')}, {case.get('longitude')}"
     )
 
-    result = send_sms(recipient or "", body, idempotency_key=case_id)
-
-    # Persist notification record (best-effort, idempotent).
+    # Claim the case before contacting the provider. A unique constraint on
+    # idempotency_key serializes concurrent requests; uncertain attempts are
+    # never retried automatically because the provider may have accepted them.
     try:
-        supabase.table("sms_notifications").upsert({
+        claim = supabase.table("sms_notifications").insert({
             "case_id": case_id,
-            "recipient": recipient or "",
-            "provider": result.get("provider", "twilio"),
-            "provider_sid": result.get("provider_sid"),
-            "message_status": result.get("status", "unknown"),
+            "recipient": recipient,
+            "provider": "twilio",
+            "message_status": "submitting",
             "idempotency_key": case_id,
             "updated_at": datetime.now(timezone.utc).isoformat(),
-        }, on_conflict="idempotency_key").execute()
+        }).execute()
     except Exception:
-        pass
+        try:
+            previous = (supabase.table("sms_notifications")
+                        .select("recipient,provider,provider_sid,message_status")
+                        .eq("idempotency_key", case_id).execute().data or [])
+        except Exception:
+            previous = []
+        if not previous:
+            raise HTTPException(status_code=503, detail="Could not reserve SMS submission")
+        if previous[0]["recipient"] != recipient:
+            raise HTTPException(status_code=409, detail="An SMS was already requested for a different recipient")
+        return {"message": "SMS submission already requested", "provider": previous[0]["provider"],
+                "status": previous[0]["message_status"], "provider_sid": previous[0]["provider_sid"],
+                "duplicate": True, "requires_manual_setup": False}
+    if not claim.data:
+        raise HTTPException(status_code=503, detail="Could not reserve SMS submission")
+
+    result = send_sms(recipient, body, idempotency_key=case_id)
+    try:
+        supabase.table("sms_notifications").update({
+            "provider_sid": result.get("provider_sid"),
+            "message_status": result.get("status", "unknown"),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }).eq("id", claim.data[0]["id"]).execute()
+    except Exception:
+        # Do not repeat the submission: its outcome may be unknown.
+        raise HTTPException(status_code=503, detail="SMS outcome could not be recorded; do not retry automatically")
 
     return {
         "message": "SMS submission executed",
@@ -1066,22 +905,23 @@ def emergency_fallback(case_id: str):
 # WebSocket management for real-time hospital/dashboard tracking
 class manager:
     def __init__(self):
-        self.active_connections: list = []
+        self.active_connections: dict = {}
 
-    async def connect(self, websocket):
+    async def connect(self, websocket, case_id):
         await websocket.accept()
-        self.active_connections.append(websocket)
+        self.active_connections[websocket] = case_id
 
     async def disconnect(self, websocket):
-        if websocket in self.active_connections:
-            self.active_connections.remove(websocket)
+        self.active_connections.pop(websocket, None)
 
     async def broadcast(self, message: dict):
-        for connection in self.active_connections:
+        for connection, case_id in list(self.active_connections.items()):
+            if case_id != message.get("case_id"):
+                continue
             try:
                 await connection.send_json(message)
             except Exception:
-                pass
+                await self.disconnect(connection)
 
 _manager = manager()
 
@@ -1101,7 +941,10 @@ async def classify_injury_endpoint(file: UploadFile = File(...)):
     Accept an image file, run the wound/injury classifier, and return
     the predicted injury type with confidence score and per-class probabilities.
     """
-    image_bytes = await file.read()
+    max_image_bytes = 10 * 1024 * 1024
+    image_bytes = await file.read(max_image_bytes + 1)
+    if len(image_bytes) > max_image_bytes:
+        raise HTTPException(status_code=413, detail="Image exceeds the 10 MB limit")
 
     if not image_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")

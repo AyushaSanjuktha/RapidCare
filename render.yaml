@@ -22,7 +22,7 @@ services:
     env: static
     staticPublishPath: ./FrontEnd/build/web
     buildCommand: |
-      cd FrontEnd && flutter build web --release
+      cd FrontEnd && flutter build web --release --dart-define=BASE_URL="$API_BASE_URL"
     envVars:
       - key: API_BASE_URL
         value: https://rapidcare-backend.onrender.com

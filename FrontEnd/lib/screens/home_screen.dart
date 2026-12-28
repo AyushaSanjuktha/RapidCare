@@ -3,6 +3,7 @@ import '../utils/theme.dart';
 import '../widgets/sos_button.dart';
 import '../widgets/loading_indicator.dart';
 import 'emergency_details_screen.dart';
+import 'analytics_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -32,25 +33,6 @@ class HomeScreen extends StatelessWidget {
                     style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: AppColors.navy),
                   ),
                   const Spacer(),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: AppColors.sevLow.withOpacity(0.15),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: const BoxDecoration(color: AppColors.sevLow, shape: BoxShape.circle),
-                        ),
-                        const SizedBox(width: 6),
-                        const Text('Services Online', style: TextStyle(fontSize: 11, color: AppColors.sevLow, fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                  ),
                 ],
               ),
               const SizedBox(height: 32),
@@ -133,8 +115,10 @@ class HomeScreen extends StatelessWidget {
                   _QuickActionTile(
                     icon: Icons.trending_up,
                     label: 'Analytics',
-                    onTap: () => _openPlaceholder(context, 'Analytics',
-                        'View case statistics and distribution data.'),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const AnalyticsScreen()),
+                    ),
                   ),
                 ],
               ),

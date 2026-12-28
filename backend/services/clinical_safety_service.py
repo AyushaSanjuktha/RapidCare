@@ -1,18 +1,17 @@
 """Clinical safety layer: warning rules independent of AI predictions.
 
-AI predictions are assistive only and never suppress emergency escalation.
-Warning rules are clinician-approved (configurable) and override non-critical
-AI classifications when approved escalation conditions are met.
+AI predictions are assistive only. Configurable warning rules can escalate
+classifications, but neither the rules nor the model are clinically validated.
 """
 import os
 import json
 from datetime import datetime, timezone
 from typing import Dict, Any, List
 
-# Configurable confidence threshold (validated with clinical data).
+# Configurable confidence threshold; clinical validation is still required.
 CONFIDENCE_THRESHOLD = float(os.getenv("CLINICAL_CONFIDENCE_THRESHOLD", "0.7"))
 
-# Clinician-approved emergency warning conditions (configurable via env/file).
+# Example warning conditions (configurable via env/file).
 DEFAULT_WARNING_RULES = [
     {"id": "chest_pain", "keywords": ["chest pain", "chest pressure", "heart attack"], "escalate": True},
     {"id": "breathing", "keywords": ["can't breathe", "difficulty breathing", "shortness of breath"], "escalate": True},
@@ -32,7 +31,7 @@ def load_warning_rules():
     return DEFAULT_WARNING_RULES
 
 
-def evaluate_safety(symptoms: str, predicted_severity, confidence: float, has_image: bool = False) -> Dict[str, Any]:
+def evaluate_safety(symptoms: str | None, predicted_severity, confidence: float | None, has_image: bool = False) -> Dict[str, Any]:
     """Return safety decision dict. Warning rules override non-critical AI."""
     rules = load_warning_rules()
     text = (symptoms or "").lower()
@@ -45,7 +44,7 @@ def evaluate_safety(symptoms: str, predicted_severity, confidence: float, has_im
 
     escalate = len(triggered) > 0
     requires_human_review = False
-    if confidence < CONFIDENCE_THRESHOLD:
+    if confidence is None or confidence < CONFIDENCE_THRESHOLD:
         requires_human_review = True
     if predicted_severity in (None, "Unknown"):
         requires_human_review = True

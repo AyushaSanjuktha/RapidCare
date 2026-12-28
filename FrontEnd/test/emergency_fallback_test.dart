@@ -36,8 +36,7 @@ void main() {
       emergencyType: 'medical',
     );
     expect(result, isA<Future<String>>());
-    final sid = await result;
-    expect(sid, isA<String>());
+    await expectLater(result, throwsException);
   });
 
   testWidgets('SMS fallback returns mock SID when credentials missing',

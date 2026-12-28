@@ -28,6 +28,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     setState(() => _isLoading = true);
     try {
       final result = await ApiService.getAnalytics();
+      if (!mounted) return;
       setState(() {
         totalCases = result['total_cases'] ?? 0;
         severityCounts = Map<String, int>.from(result['severity_distribution'] ?? {});
@@ -35,11 +36,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         _error = null;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = e.toString().replaceFirst('Exception: ', '');
       });
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 

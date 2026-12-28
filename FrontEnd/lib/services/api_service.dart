@@ -294,8 +294,9 @@ class ApiService {
     }
   }
 
-  /// SMS fallback — asks the backend to send an SMS via Twilio for the case.
-  /// Returns the provider SID (or a blocked/failed status surfaced by backend).
+  /// Sends an SMS notification via the backend's Twilio integration.
+  /// Returns the provider submission SID; delivery is confirmed only by the
+  /// provider's delivery-status webhook.
   static Future<String> sendSmsFallback({
     required String caseId,
     required double latitude,
@@ -303,10 +304,10 @@ class ApiService {
     required String patientName,
     required String severity,
     required String emergencyType,
+    http.Client? client,
   }) async {
     try {
-      final response = await http
-          .post(
+      final response = await (client?.post ?? http.post)(
             Uri.parse('$_baseUrl/sms-notify'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({'case_id': caseId}),
@@ -314,23 +315,17 @@ class ApiService {
           .timeout(const Duration(seconds: 3));
 
       if (response.statusCode != 200) {
-        // Backend unavailable or case not found: surface a blocked marker
-        // rather than throwing, so callers (including offline fallback)
-        // always receive a String SID-like token.
-        return 'SMSSID-blocked-$caseId';
+        throw Exception('SMS service unavailable (${response.statusCode})');
       }
 
       final json = jsonDecode(response.body) as Map<String, dynamic>;
       final sid = json['provider_sid'] as String?;
       if (sid == null || sid.isEmpty) {
-        // Twilio not configured or send failed; surface a clear marker.
-        return 'SMSSID-blocked-$caseId';
+        throw Exception('SMS submission failed: ${json['reason'] ?? json['status']}');
       }
       return sid;
     } catch (e) {
-      // Network/timeout/parse failure: never throw from the fallback path;
-      // return a blocked marker so the caller can continue offline.
-      return 'SMSSID-blocked-$caseId';
+      throw _friendlyError(e);
     }
   }
 

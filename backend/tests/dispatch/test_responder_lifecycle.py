@@ -1,6 +1,6 @@
 import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
-# lifecycle validation logic inlined to test allowed transitions
+# Lifecycle validation logic mirrors the API's permitted state transitions.
 LEGAL = {
     "active": {"assigned", "cancelled"},
     "assigned": {"accepted", "en_route", "cancelled"},
@@ -10,8 +10,6 @@ LEGAL = {
 }
 
 def is_legal(current, target):
-    if target in {"completed", "cancelled"}:
-        return True
     return target in LEGAL.get(current, set())
 
 def test_legal_transitions():
@@ -22,3 +20,5 @@ def test_legal_transitions():
 def test_illegal_transition():
     assert not is_legal("completed", "assigned")
     assert not is_legal("arrived", "assigned")
+    assert not is_legal("active", "completed")
+    assert not is_legal("completed", "cancelled")

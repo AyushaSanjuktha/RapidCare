@@ -24,6 +24,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_sms_idempotency
 
 -- Responder lifecycle: validated status transitions handled in application code,
 -- but add a check constraint for allowed case statuses.
-ALTER TABLE cases
-  ADD CONSTRAINT IF NOT EXISTS chk_case_status
-  CHECK (status IN ('active','assigned','accepted','en_route','arrived','completed','cancelled'));
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_case_status' AND conrelid = 'cases'::regclass) THEN
+    ALTER TABLE cases ADD CONSTRAINT chk_case_status
+      CHECK (status IN ('active','assigned','accepted','en_route','arrived','completed','cancelled'));
+  END IF;
+END $$;

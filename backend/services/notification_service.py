@@ -53,7 +53,11 @@ def send_sms(recipient: str, body: str, idempotency_key: Optional[str] = None) -
         }
     try:
         client = TwilioClient(sid, token)
-        msg = client.messages.create(body=body, from_=phone, to=recipient)
+        options = {"body": body, "from_": phone, "to": recipient}
+        callback = os.getenv("TWILIO_STATUS_CALLBACK_URL")
+        if callback:
+            options["status_callback"] = callback
+        msg = client.messages.create(**options)
         return {
             "provider": "twilio",
             "status": "submitted",  # submitted != delivered

@@ -18,6 +18,6 @@ void main() {
     expect(find.text('RapidCare'), findsOneWidget);
     expect(find.text('Emergency Assistance'), findsOneWidget);
     expect(find.text('SOS'), findsOneWidget);
-    expect(find.text('Services Online'), findsOneWidget);
+    expect(find.text('Services Online'), findsNothing);
   });
 }

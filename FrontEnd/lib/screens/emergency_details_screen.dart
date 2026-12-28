@@ -138,6 +138,9 @@ class _EmergencyDetailsScreenState extends State<EmergencyDetailsScreen> {
     setState(() => _submitting = true);
     try {
       final loc = await LocationService.getCurrentLocation();
+      if (!loc.isRealGps) {
+        throw Exception('Location unavailable. Enable location services and permission before sending an SOS.');
+      }
 
       final emergencyCase = await ApiService.createSOS(
         userId: _demoUserId,
