@@ -1,0 +1,33 @@
+# RapidCare — Render.com deployment configuration
+# Deploy with: connect this repo to Render and it will auto-detect this file.
+services:
+  - type: web
+    name: rapidcare-backend
+    env: docker
+    dockerfilePath: ./Dockerfile.backend
+    healthCheckPath: /
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      - key: OPENROUTESERVICE_API_KEY
+        sync: false
+      - key: INJURY_MODEL_DIR
+        value: models
+    autoDeploy: true
+
+  - type: web
+    name: rapidcare-frontend
+    env: static
+    staticPublishPath: ./FrontEnd/build/web
+    buildCommand: |
+      cd FrontEnd && flutter build web --release --dart-define=BASE_URL="$API_BASE_URL"
+    envVars:
+      - key: API_BASE_URL
+        value: https://rapidcare-backend.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    autoDeploy: true

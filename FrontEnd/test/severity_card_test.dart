@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_test/flutter_test';
+import 'package:flutter_test/flutter_test.dart';
 
+import 'package:rapidcare_app/models/injury_classification.dart';
 import 'package:rapidcare_app/utils/theme.dart';
 import 'package:rapidcare_app/widgets/severity_card.dart';
 
@@ -47,7 +48,7 @@ void main() {
               ),
             )),
           );
-        expect(find.text('Laceration'), findsOneWidget);
+        expect(find.textContaining('Laceration'), findsOneWidget);
         expect(find.text('75.0%'), findsOneWidget);
       });
 

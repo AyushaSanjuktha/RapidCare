@@ -2,6 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Your location is used to send emergency responders to you.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Select an injury photo for analysis.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Describe your emergency using your voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Convert your emergency description to text.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

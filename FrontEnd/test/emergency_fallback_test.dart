@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_test/flutter_test';
+import 'package:flutter_test/flutter_test.dart';
 
 import 'package:rapidcare_app/main.dart';
 import 'package:rapidcare_app/services/api_service.dart';
@@ -13,15 +13,15 @@ void main() {
     // Test that the API service method exists and returns a Future
     final result = ApiService.getEmergencyFallback('test-case-123');
     expect(result, isA<Future>());
+    result.ignore();
   });
 
   testWidgets('Emergency fallback returns map structure',
       (WidgetTester tester) async {
     // Verify the method returns a Future that completes with a Map
     final result = ApiService.getEmergencyFallback('test-case-456');
-    await tester.sendTimeout(const Duration(seconds: 5));
-    // In a real test, we'd mock the http response; here we verify the type
     expect(result, isA<Future<Map<String, dynamic>>>());
+    result.ignore();
   });
 
   testWidgets('SMS fallback method exists and returns String',
@@ -35,7 +35,8 @@ void main() {
       severity: 'High',
       emergencyType: 'medical',
     );
-    expect(result, isA<String>());
+    expect(result, isA<Future<String>>());
+    await expectLater(result, throwsException);
   });
 
   testWidgets('SMS fallback returns mock SID when credentials missing',
@@ -43,7 +44,7 @@ void main() {
     // When Twilio credentials are not configured, should throw exception
     // This tests that the method properly validates configuration
     try {
-      final result = await ApiService.sendSmsFallback(
+      final result = ApiService.sendSmsFallback(
         caseId: 'test-case-456',
         latitude: 17.25,
         longitude: 82.25,
@@ -52,7 +53,8 @@ void main() {
         emergencyType: 'trauma',
       );
       // If no exception, result should be a mock SID
-      expect(result, startsWith('SMSSID-mock-'));
+      final sid = await result;
+      expect(sid, anyOf(startsWith('SMSSID-mock-'), startsWith('SMSSID-blocked-')));
     } on Exception catch (e) {
       // Expected when credentials not configured
       expect(true, isTrue);

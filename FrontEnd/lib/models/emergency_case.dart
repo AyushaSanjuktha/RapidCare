@@ -28,6 +28,22 @@ class EmergencyCase {
     required this.longitude,
   });
 
+  factory EmergencyCase.fromResponderCase(Map<String, dynamic> json) {
+    final lat = (json['latitude'] as num?)?.toDouble() ?? 0.0;
+    final lng = (json['longitude'] as num?)?.toDouble() ?? 0.0;
+    return EmergencyCase(
+      caseId: json['id'] as String? ?? '',
+      status: json['status'] as String? ?? 'active',
+      severity: json['severity'] as String? ?? 'Unclassified',
+      severityConfidence: 0.0,
+      classifierNote: null,
+      emergencyType: json['emergency_type'] as String? ?? 'Unknown',
+      symptoms: json['symptoms'] as String? ?? '',
+      latitude: lat,
+      longitude: lng,
+    );
+  }
+
   factory EmergencyCase.fromSosResponse(
     Map<String, dynamic> json, {
     required String emergencyType,

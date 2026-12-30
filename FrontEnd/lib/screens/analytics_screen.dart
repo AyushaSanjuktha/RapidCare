@@ -28,6 +28,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     setState(() => _isLoading = true);
     try {
       final result = await ApiService.getAnalytics();
+      if (!mounted) return;
       setState(() {
         totalCases = result['total_cases'] ?? 0;
         severityCounts = Map<String, int>.from(result['severity_distribution'] ?? {});
@@ -35,11 +36,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         _error = null;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = e.toString().replaceFirst('Exception: ', '');
       });
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -74,7 +76,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             const SizedBox(height: 16),
             Text('Error loading analytics: $_error'),
             const SizedBox(height: 16),
-            ElevatedButton.onPressed(
+            ElevatedButton(
               onPressed: _fetchAnalytics,
               child: const Text('Retry'),
             ),
@@ -146,9 +148,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   Widget _buildSeverityChart() {
     final severityLabels = ['Low', 'Low-Medium', 'Medium', 'Medium-High', 'High'];
-    final severityColors = AppColors.severityColor('Low') == AppColors.sevLow
-        ? [sevLow, sevMedium, sevMedium, sevHigh, sevHigh]
-        : [sevLow, sevMedium, sevMedium, sevHigh, sevHigh];
+    final severityColors = [AppColors.sevLow, AppColors.sevMedium, AppColors.sevMedium, AppColors.sevHigh, AppColors.sevHigh];
 
     return Wrap(
       spacing: 12,

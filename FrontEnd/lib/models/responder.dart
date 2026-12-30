@@ -31,11 +31,11 @@ class DispatchResult {
     return DispatchResult(
       message: json['message'] as String? ?? '',
       caseId: json['case_id'] as String? ?? '',
-      wasAssigned: json['responder_assigned'] as bool? ?? false,
+      wasAssigned: json['responder_assigned'] as bool? ?? (json['responder_id'] != null),
 
       responderId: responder is Map
           ? responder['id'] as String?
-          : null,
+          : json['responder_id'] as String?,
 
       responderName: responder is Map
           ? responder['name'] as String?

@@ -5,7 +5,7 @@ class InjuryClassification {
   final double confidence;
   final Map<String, double> allProbabilities;
 
-  InjuryClassification({
+  const InjuryClassification({
     required this.injuryType,
     required this.confidence,
     required this.allProbabilities,

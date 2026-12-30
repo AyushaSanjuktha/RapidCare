@@ -1,9 +1,8 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 import '../utils/theme.dart';
 import '../services/api_service.dart';
 import '../models/emergency_case.dart';
+import 'responder_login_screen.dart';
 
 /// Responder dashboard showing assigned cases and status updates.
 /// Responders can view their assigned cases and update status:
@@ -32,13 +31,10 @@ class _ResponderDashboardState extends State<ResponderDashboard> {
   Future<void> _fetchAssignedCases() async {
     setState(() => _isLoading = true);
     try {
-      // In a full implementation, this would filter cases by responder_id
-      // For now, fetch analytics and show cases assigned to this responder
-      final result = await ApiService.getAnalytics();
+      final cases = await ApiService.getResponderCases(widget.responderId);
       setState(() {
         _error = null;
-        // Mock: use the analytics data to show some cases assigned to this responder
-        _assignedCases = _mockCasesForResponder(widget.responderId);
+        _assignedCases = cases;
       });
     } catch (e) {
       setState(() {
@@ -47,28 +43,6 @@ class _ResponderDashboardState extends State<ResponderDashboard> {
     } finally {
       setState(() => _isLoading = false);
     }
-  }
-
-  /// Mock cases assigned to a responder based on responderId hash
-  List<EmergencyCase> _mockCasesForResponder(String responderId) {
-    // Generate deterministic but varied mock cases
-    final cases = <EmergencyCase>[];
-    final hash = responderId.hashCode;
-    final caseCount = (hash.abs() % 3) + 1; // 1-3 cases
-
-    for (int i = 0; i < caseCount; i++) {
-      final statuses = ['en_route', 'arrived', 'active'];
-      final status = statuses[i % statuses.length];
-      cases.add(EmergencyCase(
-        caseId: 'CASE-${widget.responderId}-${i + 1}',
-        status: status,
-        severity: severityForIndex(i),
-        patientName: 'Patient ${i + 1}',
-        location: 'Location ${i + 1}',
-        timestamp: DateTime.now().subtract(Duration(minutes: i * 15)),
-      ));
-    }
-    return cases;
   }
 
   String severityForIndex(int index) {
@@ -88,7 +62,7 @@ class _ResponderDashboardState extends State<ResponderDashboard> {
               // Return responder to available state and navigate back to login
               setState(() => _responderAvailable = true);
               Navigator.of(context).pushAndRemoveUntil(
-                MaterialPageRoute(builder: (_) => const ResponderLoginScreen()),
+                MaterialPageRoute(builder: (_) => ResponderLoginScreen()),
                 (route) => false,
               );
             },
@@ -114,7 +88,7 @@ class _ResponderDashboardState extends State<ResponderDashboard> {
             const SizedBox(height: 16),
             Text('Error loading cases: $_error'),
             const SizedBox(height: 16),
-            ElevatedButton.onPressed(
+            ElevatedButton(
               onPressed: _fetchAssignedCases,
               child: const Text('Retry'),
             ),
@@ -152,12 +126,27 @@ class _ResponderDashboardState extends State<ResponderDashboard> {
   void _onStatusUpdate(String caseId, String newStatus) async {
     setState(() => _isLoading = true);
     try {
-      final result = await ApiService.acceptDispatchRequest(caseId);
+      // Call the appropriate backend endpoint based on the new status
+      if (newStatus == 'en_route') {
+        await ApiService.setResponderEnRoute(caseId);
+      } else {
+        await ApiService.updateCaseStatus(caseId, newStatus);
+      }
       setState(() {
         // Update local case status
         final idx = _assignedCases.indexWhere((c) => c.caseId == caseId);
         if (idx >= 0) {
-          _assignedCases[idx] = _assignedCases[idx].copyWith(status: newStatus);
+          final old = _assignedCases[idx];
+          _assignedCases[idx] = EmergencyCase(
+            caseId: old.caseId,
+            status: newStatus,
+            severity: old.severity,
+            severityConfidence: old.severityConfidence,
+            emergencyType: old.emergencyType,
+            symptoms: old.symptoms,
+            latitude: old.latitude,
+            longitude: old.longitude,
+          );
         }
       });
       // Show success feedback
@@ -269,7 +258,7 @@ class _CaseCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Reported: ${caseItem.timestamp.toLocal().toString().split(' ').first}',
+                    'Reported: ${caseItem.status}',
                     style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                   ),
                 ),

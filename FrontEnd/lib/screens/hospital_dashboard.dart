@@ -1,11 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../utils/theme.dart';
 import '../utils/constants.dart';
 import '../services/api_service.dart';
-import '../models/emergency_case.dart';
-import '../models/hospital.dart';
 
 class HospitalDashboard extends StatefulWidget {
   final String caseId;
@@ -23,11 +23,19 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
   double _distanceKm = 0;
   String? _etaMinutes;
   bool _isLoading = true;
+  Timer? _refreshTimer;
+  WebSocket? _socket;
 
   @override
   void initState() {
     super.initState();
     _initializeDashboard();
+    // Poll every 5 seconds for real-time status updates
+    _refreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      _fetchHospitalStatus();
+    });
+    // Attempt WebSocket connection for real-time updates
+    _connectWebSocket();
   }
 
   Future<void> _initializeDashboard() async {
@@ -36,6 +44,38 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       setState(() => _isLoading = false);
     } catch (e) {
       print('Dashboard init error: $e');
+    }
+  }
+
+  Future<void> _connectWebSocket() async {
+    try {
+      final wsUrl = AppConstants.baseUrl.replaceFirst('http', 'ws') + '/ws/hospital/${widget.caseId}';
+      _socket = await WebSocket.connect(wsUrl);
+      _socket!.listen(
+        (data) {
+          try {
+            final json = jsonDecode(data as String) as Map<String, dynamic>;
+            if (json['type'] == 'hospital_assigned') {
+              setState(() {
+                _currentHospital = json['hospital_name'] ?? _currentHospital;
+                _distanceKm = (json['distance_km'] ?? _distanceKm).toDouble();
+                _etaMinutes = json['eta_minutes']?.toString() ?? _etaMinutes;
+                _currentStatus = 'assigned';
+              });
+            } else if (json['type'] == 'status_update') {
+              setState(() {
+                _currentStatus = json['status'] ?? _currentStatus;
+              });
+            }
+          } catch (e) {
+            print('WebSocket parse error: $e');
+          }
+        },
+        onError: (e) => print('WebSocket error: $e'),
+        onDone: () => print('WebSocket closed'),
+      );
+    } catch (e) {
+      print('WebSocket connect error: $e');
     }
   }
 
@@ -119,7 +159,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     for (int i = 0; i < labels.length; i++) {
       final label = labels[i];
       final status = ['active', 'assigned', 'en_route', 'arrived', 'completed'][i];
-      final isCurrent = i == currentIdx + 1;
+      final isCurrent = i == currentIdx;
       final isBefore = i < currentIdx + 1;
       final Color bg = isCurrent ? _statusColor(status) : isBefore ? AppColors.navy.withOpacity(0.2) : AppColors.cardWhite;
       chips.add(
@@ -181,6 +221,29 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     );
   }
 
+  Future<void> _cancelEmergency() async {
+    try {
+      await ApiService.updateCaseStatus(widget.caseId, 'cancelled');
+      await _fetchHospitalStatus();
+    } catch (e) {
+      print('Cancel error: $e');
+    }
+  }
+
+  Future<void> _updateCaseStatus() async {
+    // Advance to the next valid status allowed by the backend
+    String? next;
+    if (_currentStatus == 'en_route') next = 'arrived';
+    else if (_currentStatus == 'arrived') next = 'completed';
+    if (next == null) return;
+    try {
+      await ApiService.updateCaseStatus(widget.caseId, next);
+      await _fetchHospitalStatus();
+    } catch (e) {
+      print('Update status error: $e');
+    }
+  }
+
   Widget _buildActionButtons() {
     return Column(
       children: [
@@ -190,7 +253,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         ),
         SizedBox(height: 12),
         ElevatedButton.icon(
-          onPressed: () {},
+          onPressed: _cancelEmergency,
           icon: Icon(Icons.cancel_outlined),
           label: Text('Cancel Emergency'),
           style: ElevatedButton.styleFrom(
@@ -202,7 +265,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         ),
         SizedBox(height: 12),
         ElevatedButton.icon(
-          onPressed: () {},
+          onPressed: _updateCaseStatus,
           icon: Icon(Icons.update_outlined),
           label: Text('Update Case Status'),
           style: ElevatedButton.styleFrom(
@@ -214,7 +277,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         ),
         SizedBox(height: 12),
         ElevatedButton.icon(
-          onPressed: () {},
+          onPressed: _fetchHospitalStatus,
           icon: Icon(Icons.refresh),
           label: Text('Refresh Status'),
           style: ElevatedButton.styleFrom(
@@ -252,6 +315,13 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         ),
       ],
     );
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    _socket?.close();
+    super.dispose();
   }
 
   Widget build(BuildContext context) {
